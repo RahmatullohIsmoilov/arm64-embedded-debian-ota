@@ -5,6 +5,12 @@
 #   make run       interactive boot (Ctrl-A X quits QEMU)
 #   make test      headless checks: boot to userspace + env persistence
 #
+# Kernel config (default: minimal):
+#   KCONFIG=minimal    allnoconfig + only what QEMU virt and the OTA stack need
+#                      (~10x fewer files to compile than defconfig)
+#   KCONFIG=defconfig  arm64 defconfig + OTA fragment (every ARM64 SoC driver)
+# Each lives in its own out/linux-<KCONFIG>/, so switching does not rebuild.
+#
 # All build output goes to out/ (out-of-tree builds); sources live in src/.
 
 SHELL          := /bin/bash
@@ -28,13 +34,17 @@ SCRIPTS        := $(TOP)/scripts
 UBOOT_SRC      := $(SRC)/u-boot
 LINUX_SRC      := $(SRC)/linux
 UBOOT_OUT      := $(OUT)/u-boot
-LINUX_OUT      := $(OUT)/linux
+KCONFIG        ?= minimal
+ifeq ($(filter $(KCONFIG),minimal defconfig),)
+$(error KCONFIG must be 'minimal' or 'defconfig', got '$(KCONFIG)')
+endif
+LINUX_OUT      := $(OUT)/linux-$(KCONFIG)
 
 UBOOT_BIN      := $(UBOOT_OUT)/u-boot.bin
 KERNEL_IMAGE   := $(LINUX_OUT)/arch/arm64/boot/Image
 INITRAMFS      := $(OUT)/initramfs.cpio.gz
 BOOT_SCR       := $(OUT)/boot.scr
-BOOT_IMG       := $(OUT)/boot.img
+BOOT_IMG       := $(OUT)/boot-$(KCONFIG).img
 FLASH0         := $(OUT)/flash0.img
 FLASH1         := $(OUT)/flash1.img
 
@@ -87,17 +97,30 @@ $(UBOOT_BIN): $(UBOOT_OUT)/.config
 	$(MAKE) -C $(UBOOT_SRC) O=$(UBOOT_OUT) CROSS_COMPILE=$(CROSS_COMPILE) -j$(JOBS)
 
 # ---------------------------------------------------------------- Linux
+KMAKE := $(MAKE) -C $(LINUX_SRC) O=$(LINUX_OUT) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE)
+
+ifeq ($(KCONFIG),minimal)
+# allnoconfig with the fragments as KCONFIG_ALLCONFIG: everything not listed
+# (or selected by something listed) is off.
+$(LINUX_OUT)/.config: $(LINUX_SRC)/Makefile $(CFG)/linux-qemu-virt-minimal.fragment $(CFG)/linux-qemu-ota.fragment
+	mkdir -p $(LINUX_OUT)
+	cd $(LINUX_SRC) && ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) scripts/kconfig/merge_config.sh -n \
+	    -O $(LINUX_OUT) $(CFG)/linux-qemu-virt-minimal.fragment $(CFG)/linux-qemu-ota.fragment
+	$(SCRIPTS)/verify-config.sh $(CFG)/linux-qemu-virt-minimal.fragment $@
+	$(SCRIPTS)/verify-config.sh $(CFG)/linux-qemu-ota.fragment $@
+else
 $(LINUX_OUT)/.config: $(LINUX_SRC)/Makefile $(CFG)/linux-qemu-ota.fragment
 	mkdir -p $(LINUX_OUT)
-	$(MAKE) -C $(LINUX_SRC) O=$(LINUX_OUT) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) defconfig
+	$(KMAKE) defconfig
 	cd $(LINUX_SRC) && ARCH=$(ARCH) scripts/kconfig/merge_config.sh -m -O $(LINUX_OUT) \
 	    $(LINUX_OUT)/.config $(CFG)/linux-qemu-ota.fragment
-	$(MAKE) -C $(LINUX_SRC) O=$(LINUX_OUT) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) olddefconfig
+	$(KMAKE) olddefconfig
 	$(SCRIPTS)/verify-config.sh $(CFG)/linux-qemu-ota.fragment $@
+endif
 
 kernel: $(KERNEL_IMAGE)
 $(KERNEL_IMAGE): $(LINUX_OUT)/.config
-	$(MAKE) -C $(LINUX_SRC) O=$(LINUX_OUT) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) -j$(JOBS) Image
+	$(KMAKE) -j$(JOBS) Image
 
 # ---------------------------------------------------------------- initramfs
 # A single static /init (no busybox) that proves userspace runs, prints what
@@ -149,7 +172,7 @@ test: test-boot test-env
 
 test-boot: all
 	mkdir -p logs
-	$(SCRIPTS)/test-boot.sh logs/boot-serial.log
+	$(SCRIPTS)/test-boot.sh logs/boot-serial-$(KCONFIG).log
 
 test-env: all
 	mkdir -p logs

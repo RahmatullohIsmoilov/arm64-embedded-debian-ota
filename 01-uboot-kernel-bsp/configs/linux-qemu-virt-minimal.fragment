@@ -1,0 +1,95 @@
+# Minimal kernel for qemu-system-aarch64 -machine virt (KCONFIG=minimal).
+#
+# Built with `allnoconfig` + this file + linux-qemu-ota.fragment, so every
+# option is OFF unless it is listed here or selected by something listed.
+# Not listed because arch/arm64/Kconfig selects them anyway: GIC v2/v3,
+# ARM arch timer, PSCI (SMP bring-up + power-off), AMBA bus, OF/device tree.
+#
+# Rule for adding a line: name the device or userspace feature that needs it.
+
+# --- Core kernel ---------------------------------------------------------
+CONFIG_SMP=y
+CONFIG_NO_HZ_IDLE=y
+CONFIG_HIGH_RES_TIMERS=y
+CONFIG_SYSVIPC=y
+CONFIG_POSIX_MQUEUE=y
+CONFIG_PRINTK_TIME=y
+# readable oops/backtraces
+CONFIG_KALLSYMS=y
+# running config readable at /proc/config.gz
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+CONFIG_BINFMT_ELF=y
+CONFIG_BINFMT_SCRIPT=y
+# initramfs.cpio.gz
+CONFIG_RD_GZIP=y
+
+# --- QEMU virt board devices ---------------------------------------------
+CONFIG_TTY=y
+CONFIG_UNIX98_PTYS=y
+# UART @ 0x09000000 -> ttyAMA0
+CONFIG_SERIAL_AMBA_PL011=y
+CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
+CONFIG_RTC_CLASS=y
+# RTC @ 0x09010000 -> wall-clock time
+CONFIG_RTC_DRV_PL031=y
+CONFIG_PCI=y
+# ECAM host bridge (i6300esb watchdog lives on PCI)
+CONFIG_PCI_HOST_GENERIC=y
+# parent of HW_RANDOM_VIRTIO
+CONFIG_HW_RANDOM=y
+# parent of VIRTIO_NET
+CONFIG_NETDEVICES=y
+# "Network core driver support" menu, also parent of VIRTIO_NET
+CONFIG_NET_CORE=y
+# parent menus that allnoconfig turns off (their children are in the OTA fragment)
+# parent of VIRTIO_MMIO / VIRTIO_PCI
+CONFIG_VIRTIO_MENU=y
+# parent of VIRTIO_BLK and BLK_DEV_LOOP
+CONFIG_BLK_DEV=y
+# parent of SQUASHFS
+CONFIG_MISC_FILESYSTEMS=y
+
+# --- Networking (systemd-networkd, apt, RAUC downloads) ------------------
+CONFIG_NET=y
+CONFIG_UNIX=y
+CONFIG_INET=y
+CONFIG_IPV6=y
+CONFIG_PACKET=y
+
+# --- Filesystems ---------------------------------------------------------
+CONFIG_PROC_FS=y
+CONFIG_SYSFS=y
+CONFIG_TMPFS=y
+CONFIG_TMPFS_POSIX_ACL=y
+CONFIG_TMPFS_XATTR=y
+CONFIG_EXT4_FS_POSIX_ACL=y
+CONFIG_AUTOFS_FS=y
+# vfat default codepage
+CONFIG_NLS_CODEPAGE_437=y
+# vfat default iocharset
+CONFIG_NLS_ISO8859_1=y
+# dm-verity hash for RAUC bundles
+CONFIG_CRYPTO_SHA256=y
+
+# --- What systemd needs (Stage 2 runs Debian with systemd as PID 1) ------
+CONFIG_CGROUPS=y
+CONFIG_MEMCG=y
+CONFIG_CGROUP_SCHED=y
+CONFIG_CGROUP_PIDS=y
+CONFIG_CGROUP_FREEZER=y
+CONFIG_CGROUP_DEVICE=y
+CONFIG_CGROUP_CPUACCT=y
+CONFIG_CGROUP_BPF=y
+CONFIG_BPF_SYSCALL=y
+CONFIG_NAMESPACES=y
+CONFIG_UTS_NS=y
+CONFIG_IPC_NS=y
+CONFIG_PID_NS=y
+CONFIG_NET_NS=y
+CONFIG_SECCOMP=y
+CONFIG_FHANDLE=y
+CONFIG_INOTIFY_USER=y
+CONFIG_SIGNALFD=y
+CONFIG_TIMERFD=y
+CONFIG_EPOLL=y

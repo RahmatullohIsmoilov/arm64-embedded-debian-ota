@@ -17,7 +17,8 @@ set logfile [expr {[llength $argv] ? [lindex $argv 0] : "env-persistence.log"}]
 set qemu_args [split [string trim [regsub -all {\s+} $env(QEMU_ARGS) " "]] " "]
 set marker "stage1-[clock seconds]-[expr {int(rand()*100000)}]"
 set prompt {=> $}
-set timeout 300
+# generous: a saveenv takes ~30 s here, minutes inside a small VirtualBox VM
+set timeout 900
 log_file -noappend $logfile
 
 proc die {msg} {

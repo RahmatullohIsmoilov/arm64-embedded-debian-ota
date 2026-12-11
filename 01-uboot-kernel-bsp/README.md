@@ -27,15 +27,24 @@ make test        # headless: full boot chain + env/bootcount persistence
 ```
 
 Pin other versions with `make UBOOT_VERSION=v2026.07 LINUX_VERSION=v7.2`.
-A full kernel build is the slow step (about 50 minutes on 2 cores, a few minutes on 16).
+
+The kernel config is chosen with `KCONFIG` (see [Kernel configuration](#kernel-configuration)):
+
+```bash
+make all                     # KCONFIG=minimal (default): ~7 min kernel build on 2 cores
+make all KCONFIG=defconfig   # arm64 defconfig + OTA options: ~32 min on 2 cores
+```
+
+Each config builds into its own `out/linux-<KCONFIG>/` and `out/boot-<KCONFIG>.img`,
+so switching back and forth never rebuilds the other.
 
 | Target | Output |
 |---|---|
 | `make uboot` | `out/u-boot/u-boot.bin` (config checked against the fragment) |
-| `make kernel` | `out/linux/arch/arm64/boot/Image` (config checked against the fragment) |
+| `make kernel` | `out/linux-<KCONFIG>/arch/arm64/boot/Image` (config checked against the fragments) |
 | `make initramfs` | `out/initramfs.cpio.gz`: static `/init`, no busybox |
 | `make bootscr` | `out/boot.scr` from `boot.cmd` |
-| `make bootimg` | `out/boot.img`: GPT + FAT32 partition, built without root |
+| `make bootimg` | `out/boot-<KCONFIG>.img`: GPT + FAT32 partition, built without root |
 | `make flash` | `out/flash0.img` (U-Boot), `out/flash1.img` (env, created once) |
 | `make reset-env` | wipes `flash1.img` back to erased NOR (0xFF) |
 
@@ -46,14 +55,17 @@ A full kernel build is the slow step (about 50 minutes on 2 cores, a few minutes
 ├── Makefile                         # every step, out-of-tree builds into out/
 ├── boot.cmd                         # U-Boot script source -> out/boot.scr
 ├── configs/
-│   ├── uboot-qemu-ota.fragment      # merged onto qemu_arm64_defconfig
-│   └── linux-qemu-ota.fragment      # merged onto arm64 defconfig
+│   ├── uboot-qemu-ota.fragment          # merged onto qemu_arm64_defconfig
+│   ├── linux-qemu-virt-minimal.fragment # KCONFIG=minimal: the QEMU virt board
+│   └── linux-qemu-ota.fragment          # both configs: OTA/RAUC requirements
 ├── initramfs/{init.c,initramfs.list}
 ├── scripts/
 │   ├── verify-config.sh             # fails if Kconfig silently dropped an option
 │   ├── test-boot.sh                 # ordered milestone check of the serial log
 │   └── test-env.exp                 # 3 cold boots: saveenv, count, read back
-└── logs/                            # serial captures written by `make test`
+└── logs/                            # serial captures from real runs:
+                                     #   boot-serial-minimal.log, boot-serial-defconfig.log,
+                                     #   env-persistence.log
 ```
 
 ## QEMU command line, flag by flag
@@ -64,7 +76,7 @@ qemu-system-aarch64 \
   -cpu cortex-a57 -smp 2 -m 1024 \
   -drive if=pflash,format=raw,index=0,readonly=on,file=out/flash0.img \
   -drive if=pflash,format=raw,index=1,file=out/flash1.img \
-  -drive if=none,format=raw,id=disk0,file=out/boot.img \
+  -drive if=none,format=raw,id=disk0,file=out/boot-minimal.img \
   -device virtio-blk-device,drive=disk0 \
   -netdev user,id=net0 -device virtio-net-device,netdev=net0 \
   -nographic
@@ -106,7 +118,8 @@ qemu-system-aarch64 \
 | `CONFIG_ENV_IS_IN_FLASH=y` | Env lives in NOR flash through the CFI driver. Already on in `qemu_arm64_defconfig`; pinned here so the dependency is explicit. |
 | `CONFIG_ENV_ADDR=0x4000000` | First sector of pflash1. Keeps the env off the bootloader bank. |
 | `CONFIG_ENV_SIZE` / `ENV_SECT_SIZE=0x40000` | 256 KiB, one erase sector of QEMU's flash. |
-| `# CONFIG_SYS_FLASH_USE_BUFFER_WRITE is not set` | **Workaround.** With buffered writes, `saveenv` fails on QEMU 8.2 with `Flash buffer write timeout at address 4000000`. This happens even with U-Boot's own documented `-bios` recipe. Single-word programming works. |
+| `CONFIG_SYS_FLASH_CFI_WIDTH_32BIT=y` | **Fixes flash detection.** QEMU's flash is two x16 chips on a 32-bit bus, and its device tree says `bank-width = <4>`. U-Boot's CFI driver ignores that property and probes port widths upwards from this setting, keeping the first that answers. From the 8-bit default it settles on 16 bits and sees only half of each bank (`Flash: 64 MiB`, 128 KB sectors). Starting at 32 bits gives the real geometry, the same one Linux reports: `Flash: 128 MiB`, 256 KB sectors. Word writes become 4 bytes instead of 2, so `saveenv` drops from **61 s to 28 s**. |
+| `# CONFIG_SYS_FLASH_USE_BUFFER_WRITE is not set` | **Works around a QEMU bug.** Buffered writes fail with `Flash buffer write timeout at address 4000000`, and QEMU logs `Write to buffer emulation is flawed` (run with `-d unimp`). This is [QEMU issue #2343](https://gitlab.com/qemu-project/qemu/-/issues/2343), fixed in QEMU 9.0.1 / 9.1 but still present in Ubuntu 24.04's QEMU 8.2 and on GitHub's `ubuntu-24.04` runners. With a fixed QEMU, set it to `y` for near-instant `saveenv`. U-Boot always rewrites the whole 256 KB sector (`env/flash.c`), so with word writes 28 s is the floor. |
 | `CONFIG_USE_BOOTCOMMAND` / `CONFIG_BOOTCOMMAND` | Replaces the default `bootflow scan` with one fixed path: `load virtio 0:1 boot.scr` and `source` it. A fixed boot path is predictable, and the Stage 3 slot selection needs that. |
 | `CONFIG_BOOTDELAY=2` | Gives a 2-second window to drop into the shell. |
 | `CONFIG_SUPPORT_RAW_INITRD=y` | Lets `booti` take a plain cpio.gz as `addr:size`, with no `mkimage` wrapper. |
@@ -115,10 +128,38 @@ qemu-system-aarch64 \
 build if Kconfig quietly dropped any requested option because of an unmet
 dependency.
 
-## Kernel configuration (`configs/linux-qemu-ota.fragment`)
+## Kernel configuration
 
-These options sit on top of `arm64 defconfig`, all built-in (`=y`), because
-there is no `/lib/modules` at the point where they are needed:
+Two configs, picked with `KCONFIG=`. Both get `configs/linux-qemu-ota.fragment`
+on top, and both pass the same tests.
+
+| | `KCONFIG=minimal` (default) | `KCONFIG=defconfig` |
+|---|---|---|
+| Base | `allnoconfig` + `linux-qemu-virt-minimal.fragment` | arm64 `defconfig` |
+| Options enabled (`=y`) | 619 | 3,301 |
+| Object files compiled | 1,196 | 4,501 |
+| Build time, 2 cores (`make kernel JOBS=2`) | **6 min 42 s** | 32 min |
+| `Image` size | **9.6 MiB** | 50.2 MiB |
+| Kernel start → `/init` (QEMU TCG) | **0.49 s** | 1.11 s |
+| Use it for | development, CI | reference build; proves the OTA options work on a stock config |
+
+### `linux-qemu-virt-minimal.fragment`: the board
+
+`allnoconfig` turns off everything, including the parent menus that `defconfig`
+leaves on, so this file lists only what QEMU virt actually has and what
+userspace needs. arm64 itself selects the GIC, arch timer, PSCI and AMBA bus,
+so they are not listed.
+
+* **Board devices**: `SERIAL_AMBA_PL011` (+console) for `ttyAMA0`, `RTC_DRV_PL031`, `PCI_HOST_GENERIC` (ECAM; the i6300esb watchdog sits on PCI), `HW_RANDOM`.
+* **Parent menus** that would otherwise hide the OTA options: `VIRTIO_MENU`, `BLK_DEV`, `NETDEVICES`, `NET_CORE`, `MISC_FILESYSTEMS`. `verify-config.sh` caught each of these as a `MISSING:` line on the first attempt.
+* **Networking**: `NET`, `UNIX`, `INET`, `IPV6`, `PACKET`.
+* **Filesystems**: `TMPFS` (+ACL, xattr), `AUTOFS_FS`, `EXT4_FS_POSIX_ACL`, `NLS_CODEPAGE_437` + `NLS_ISO8859_1` (vfat mounts fail without them), `CRYPTO_SHA256` (dm-verity).
+* **systemd requirements** for Stage 2: cgroups (`MEMCG`, `CGROUP_PIDS`, `CGROUP_BPF`, ...), `BPF_SYSCALL`, namespaces, `SECCOMP`, `FHANDLE`, `INOTIFY_USER`, `SIGNALFD`, `TIMERFD`, `EPOLL`.
+* **Debugging**: `KALLSYMS` (readable backtraces), `IKCONFIG_PROC` (`zcat /proc/config.gz` shows the running config), `PRINTK_TIME`.
+
+### `linux-qemu-ota.fragment`: what the OTA stack needs (both configs)
+
+All built-in (`=y`), because there is no `/lib/modules` at the point where they are needed:
 
 * **virtio**: `VIRTIO_MMIO`, `VIRTIO_PCI`, `VIRTIO_BLK`, `VIRTIO_NET`, `VIRTIO_CONSOLE`, `HW_RANDOM_VIRTIO`
 * **A/B rootfs and RAUC**: `BLK_DEV_LOOP`, `SQUASHFS` (+XZ, ZSTD), `OVERLAY_FS`, `EXT4_FS`, `VFAT_FS`, `EFI_PARTITION`
@@ -141,11 +182,18 @@ there is no `/lib/modules` at the point where they are needed:
    must report `bootcount=1`. (3) Interrupt again; the marker must read back
    and `bootcount` must be `2`. The env is then restored.
 
+With `KCONFIG=minimal`, the whole `make test` takes about 2 minutes on a
+2-core host (each `saveenv` is ~28 s; see the U-Boot table). Inside a small
+VirtualBox VM expect several times that.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
-| `Flash buffer write timeout at address 4000000` | Buffered CFI writes are on. Keep `CONFIG_SYS_FLASH_USE_BUFFER_WRITE` disabled. |
+| `Flash buffer write timeout at address 4000000` | Buffered CFI writes are on with a QEMU older than 9.0.1. Keep `CONFIG_SYS_FLASH_USE_BUFFER_WRITE` disabled. |
+| `Flash: 64 MiB` and `(16 x 16)` in `flinfo` | U-Boot probed the wrong bus width. Make sure `CONFIG_SYS_FLASH_CFI_WIDTH_32BIT=y` survived (`make uboot` runs `verify-config.sh`). The expected output is `Flash: 128 MiB` and `(32 x 16)`. |
+| `MISSING: wanted 'CONFIG_...'` during a build | Kconfig dropped an option because a dependency is off. With `KCONFIG=minimal` this is usually a parent menu (e.g. `VIRTIO_MENU`, `BLK_DEV`, `NET_CORE`, `MISC_FILESYSTEMS`). Find it with `grep -n "config FOO" -B5 -A10 src/linux/**/Kconfig` or `make O=out/linux-minimal ARCH=arm64 menuconfig` → `/FOO`. |
+| `saveenv` / `make test-env` very slow | Expected inside small VMs: every word written to flash is emulated in software. The test allows 15 minutes per step. |
 | `*** Warning - bad CRC, using default environment` | Normal on first boot or after `make reset-env`. The first `saveenv` fixes it. |
 | QEMU: `device requires 67108864 bytes, block backend provides …` | A pflash image is not exactly 64 MiB. Rebuild it with `make flash` / `make reset-env`. |
 | Boots in 32-bit mode / no output | `-cpu` is missing. Use `cortex-a57` or `max`. |

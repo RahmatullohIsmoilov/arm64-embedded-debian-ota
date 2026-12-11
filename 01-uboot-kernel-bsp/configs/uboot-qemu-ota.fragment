@@ -17,10 +17,14 @@ CONFIG_ENV_IS_IN_FLASH=y
 CONFIG_ENV_ADDR=0x4000000
 CONFIG_ENV_SIZE=0x40000
 CONFIG_ENV_SECT_SIZE=0x40000
-# Buffered CFI writes time out on QEMU's pflash (verified U-Boot v2026.10 +
-# QEMU 8.2, including U-Boot's own documented -bios recipe): saveenv fails with
-# "Flash buffer write timeout at address 4000000". Word-at-a-time programming
-# is slower but reliable, and the env is only 256 KiB.
+# QEMU virt's flash is two interleaved x16 chips on a 32-bit bus (the DT says
+# bank-width = <4>), but U-Boot ignores bank-width: it probes port widths from
+# SYS_FLASH_CFI_WIDTH upwards and keeps the first that answers. From the 8-bit
+# default it settles on a 16-bit port, then buffered writes time out
+# ("Flash buffer write timeout at address 4000000"). Starting the probe at
+# 32 bits finds the real geometry (same as Linux: "2 x16 devices in 32-bit
+# bank"), so fast buffered writes work.
+CONFIG_SYS_FLASH_CFI_WIDTH_32BIT=y
 # CONFIG_SYS_FLASH_USE_BUFFER_WRITE is not set
 
 # --- Fixed boot flow: load boot.scr from partition 1 of the virtio disk --
