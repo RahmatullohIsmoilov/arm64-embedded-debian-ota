@@ -1,0 +1,117 @@
+#!/usr/bin/expect -f
+# Proves the U-Boot environment in pflash1 survives full QEMU cold restarts
+# (each phase is a new QEMU process), and that BOOTCOUNT_ENV counts boots.
+#
+#   Phase 1: stop autoboot, set a random marker + upgrade_available=1,
+#            bootcount=0, saveenv, power off.
+#   Phase 2: cold boot, no interaction -> bootcount 1 saved, Linux boots, /init
+#            powers off.
+#   Phase 3: cold boot, stop autoboot (bootcount -> 2), check the marker and
+#            bootcount=2, then restore a clean env.
+# Usage: QEMU_ARGS=... test-env.exp <logfile>     (make test-env sets QEMU_ARGS)
+#
+# NB: every multi-branch `expect { }` must span several lines. Written on one
+# line, Expect treats the whole braced block as ONE literal pattern.
+
+set logfile [expr {[llength $argv] ? [lindex $argv 0] : "env-persistence.log"}]
+set qemu_args [split [string trim [regsub -all {\s+} $env(QEMU_ARGS) " "]] " "]
+set marker "stage1-[clock seconds]-[expr {int(rand()*100000)}]"
+set prompt {=> $}
+set timeout 300
+log_file -noappend $logfile
+
+proc die {msg} {
+    send_user "\nFAIL: $msg\n"
+    exit 1
+}
+
+proc start_qemu {} {
+    global qemu_args spawn_id
+    spawn qemu-system-aarch64 {*}$qemu_args -display none -serial stdio -monitor none
+}
+
+proc wait_prompt {what} {
+    global prompt
+    expect {
+        -re $prompt {}
+        timeout     { die "no U-Boot prompt ($what)" }
+        eof         { die "QEMU exited early ($what)" }
+    }
+}
+
+proc stop_autoboot {} {
+    expect {
+        "Hit any key to stop autoboot" { send "\r" }
+        timeout { die "no autoboot countdown" }
+        eof     { die "QEMU exited before autoboot" }
+    }
+    wait_prompt "after stopping autoboot"
+}
+
+proc cmd {c} {
+    send "$c\r"
+    wait_prompt $c
+}
+
+proc saveenv {} {
+    send "saveenv\r"
+    expect {
+        -re {Writing to Flash\.\.\. done.*OK} {}
+        -re {timeout|[Ff]ailed|ERROR} { die "saveenv failed" }
+        timeout { die "saveenv hung" }
+    }
+    wait_prompt "after saveenv"
+}
+
+proc poweroff {} {
+    send "poweroff\r"
+    expect {
+        eof     {}
+        timeout { die "QEMU did not exit on poweroff" }
+    }
+    wait
+}
+
+send_user "\n### Phase 1: write marker $marker\n"
+start_qemu
+stop_autoboot
+cmd "setenv stage1_marker $marker"
+cmd "setenv upgrade_available 1"
+cmd "setenv bootcount 0"
+saveenv
+poweroff
+
+send_user "\n### Phase 2: unattended cold boot to Linux\n"
+start_qemu
+expect {
+    "bootcount=1 " {}
+    -re {bootcount=[0-9]+ } { die "boot.scr reported wrong bootcount: $expect_out(0,string)" }
+    timeout { die "boot.scr did not report a bootcount" }
+}
+expect {
+    "STAGE1 POWEROFF" {}
+    timeout { die "Linux userspace not reached" }
+}
+expect {
+    eof     {}
+    timeout { die "QEMU did not exit after Linux poweroff" }
+}
+wait
+
+send_user "\n### Phase 3: cold boot, read back\n"
+start_qemu
+stop_autoboot
+send "printenv stage1_marker bootcount\r"
+expect {
+    -re "stage1_marker=$marker\[\r\n\]+bootcount=2\[\r\n\]" {}
+    timeout { die "marker or bootcount=2 not found after cold restart" }
+}
+wait_prompt "after printenv"
+cmd "env delete stage1_marker"
+cmd "setenv upgrade_available 0"
+cmd "setenv bootcount 0"
+saveenv
+poweroff
+
+send_user "\nPASS: env persisted across 2 cold restarts; bootcount reached 2\n"
+exit 0

@@ -1,0 +1,31 @@
+# U-Boot config fragment merged on top of qemu_arm64_defconfig.
+
+# --- Boot counting (consumed by the Stage 3 A/B rollback logic) ----------
+# BOOTCOUNT_LIMIT: increment a counter on every boot; once it exceeds
+#   $bootlimit, U-Boot runs $altbootcmd instead of $bootcmd.
+# BOOTCOUNT_ENV: keep the counter in the U-Boot env (pflash) because QEMU
+#   has no reset-surviving scratch register. It only counts while
+#   upgrade_available=1, so normal boots don't rewrite flash.
+CONFIG_BOOTCOUNT_LIMIT=y
+CONFIG_BOOTCOUNT_ENV=y
+CONFIG_BOOTCOUNT_BOOTLIMIT=3
+
+# --- Persistent environment in the second pflash bank --------------------
+# QEMU virt maps pflash0 at 0x00000000 and pflash1 at 0x04000000.
+# One 256 KiB erase sector (QEMU's CFI sector size) at the start of pflash1.
+CONFIG_ENV_IS_IN_FLASH=y
+CONFIG_ENV_ADDR=0x4000000
+CONFIG_ENV_SIZE=0x40000
+CONFIG_ENV_SECT_SIZE=0x40000
+# Buffered CFI writes time out on QEMU's pflash (verified U-Boot v2026.10 +
+# QEMU 8.2, including U-Boot's own documented -bios recipe): saveenv fails with
+# "Flash buffer write timeout at address 4000000". Word-at-a-time programming
+# is slower but reliable, and the env is only 256 KiB.
+# CONFIG_SYS_FLASH_USE_BUFFER_WRITE is not set
+
+# --- Fixed boot flow: load boot.scr from partition 1 of the virtio disk --
+CONFIG_BOOTDELAY=2
+CONFIG_USE_BOOTCOMMAND=y
+CONFIG_BOOTCOMMAND="virtio scan; if load virtio 0:1 ${scriptaddr} boot.scr; then source ${scriptaddr}; fi; echo boot.scr failed, dropping to shell"
+CONFIG_CMD_SOURCE=y
+CONFIG_SUPPORT_RAW_INITRD=y

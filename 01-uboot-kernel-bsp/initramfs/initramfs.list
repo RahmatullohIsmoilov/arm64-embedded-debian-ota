@@ -1,0 +1,7 @@
+# gen_init_cpio spec (see linux/usr/gen_init_cpio.c). Paths in `file` lines
+# are relative to out/initramfs/. Device nodes need no root this way.
+dir  /dev   0755 0 0
+nod  /dev/console 0600 0 0 c 5 1
+dir  /proc  0755 0 0
+dir  /sys   0755 0 0
+file /init  init 0755 0 0

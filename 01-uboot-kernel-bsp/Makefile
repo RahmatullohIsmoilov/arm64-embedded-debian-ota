@@ -1,0 +1,163 @@
+# Stage 1 — ARM64 boot chain on qemu-system-aarch64 -machine virt
+#
+#   make deps      install host packages (Ubuntu/Debian x86_64, needs sudo)
+#   make all       fetch + build U-Boot, kernel, initramfs, boot disk, flash
+#   make run       interactive boot (Ctrl-A X quits QEMU)
+#   make test      headless checks: boot to userspace + env persistence
+#
+# All build output goes to out/ (out-of-tree builds); sources live in src/.
+
+SHELL          := /bin/bash
+.SHELLFLAGS    := -eu -o pipefail -c
+
+ARCH           := arm64
+CROSS_COMPILE  ?= aarch64-linux-gnu-
+JOBS           ?= $(shell nproc)
+
+UBOOT_VERSION  ?= v2026.10
+LINUX_VERSION  ?= v7.3
+UBOOT_REPO     ?= https://github.com/u-boot/u-boot.git
+LINUX_REPO     ?= https://github.com/torvalds/linux.git
+
+TOP            := $(CURDIR)
+SRC            := $(TOP)/src
+OUT            := $(TOP)/out
+CFG            := $(TOP)/configs
+SCRIPTS        := $(TOP)/scripts
+
+UBOOT_SRC      := $(SRC)/u-boot
+LINUX_SRC      := $(SRC)/linux
+UBOOT_OUT      := $(OUT)/u-boot
+LINUX_OUT      := $(OUT)/linux
+
+UBOOT_BIN      := $(UBOOT_OUT)/u-boot.bin
+KERNEL_IMAGE   := $(LINUX_OUT)/arch/arm64/boot/Image
+INITRAMFS      := $(OUT)/initramfs.cpio.gz
+BOOT_SCR       := $(OUT)/boot.scr
+BOOT_IMG       := $(OUT)/boot.img
+FLASH0         := $(OUT)/flash0.img
+FLASH1         := $(OUT)/flash1.img
+
+# QEMU virt requires each pflash bank to be exactly 64 MiB.
+FLASH_SIZE     := 64M
+BOOT_IMG_SIZE  := 128M
+
+# Shared by `make run` and the test scripts (exported for them).
+export QEMU_ARGS := \
+	-machine virt,secure=off,virtualization=off \
+	-cpu cortex-a57 -smp 2 -m 1024 \
+	-drive if=pflash,format=raw,index=0,readonly=on,file=$(FLASH0) \
+	-drive if=pflash,format=raw,index=1,file=$(FLASH1) \
+	-drive if=none,format=raw,id=disk0,file=$(BOOT_IMG) \
+	-device virtio-blk-device,drive=disk0 \
+	-netdev user,id=net0 -device virtio-net-device,netdev=net0
+
+.PHONY: all deps fetch uboot kernel initramfs bootscr bootimg flash run test \
+        test-boot test-env reset-env clean distclean
+
+all: flash bootimg
+
+# ---------------------------------------------------------------- host deps
+deps:
+	sudo apt-get update
+	sudo apt-get install -y gcc-aarch64-linux-gnu qemu-system-arm u-boot-tools \
+	  make bc flex bison libssl-dev libgnutls28-dev libelf-dev device-tree-compiler \
+	  python3-dev python3-setuptools python3-pyelftools swig \
+	  fdisk mtools dosfstools expect cpio git
+
+# ---------------------------------------------------------------- sources
+fetch: $(UBOOT_SRC)/Makefile $(LINUX_SRC)/Makefile
+
+$(UBOOT_SRC)/Makefile:
+	git clone --depth 1 -b $(UBOOT_VERSION) $(UBOOT_REPO) $(UBOOT_SRC)
+
+$(LINUX_SRC)/Makefile:
+	git clone --depth 1 -b $(LINUX_VERSION) $(LINUX_REPO) $(LINUX_SRC)
+
+# ---------------------------------------------------------------- U-Boot
+$(UBOOT_OUT)/.config: $(UBOOT_SRC)/Makefile $(CFG)/uboot-qemu-ota.fragment
+	mkdir -p $(UBOOT_OUT)
+	cd $(UBOOT_SRC) && ARCH=arm scripts/kconfig/merge_config.sh -m -O $(UBOOT_OUT) \
+	    configs/qemu_arm64_defconfig $(CFG)/uboot-qemu-ota.fragment
+	$(MAKE) -C $(UBOOT_SRC) O=$(UBOOT_OUT) CROSS_COMPILE=$(CROSS_COMPILE) olddefconfig
+	$(SCRIPTS)/verify-config.sh $(CFG)/uboot-qemu-ota.fragment $@
+
+uboot: $(UBOOT_BIN)
+$(UBOOT_BIN): $(UBOOT_OUT)/.config
+	$(MAKE) -C $(UBOOT_SRC) O=$(UBOOT_OUT) CROSS_COMPILE=$(CROSS_COMPILE) -j$(JOBS)
+
+# ---------------------------------------------------------------- Linux
+$(LINUX_OUT)/.config: $(LINUX_SRC)/Makefile $(CFG)/linux-qemu-ota.fragment
+	mkdir -p $(LINUX_OUT)
+	$(MAKE) -C $(LINUX_SRC) O=$(LINUX_OUT) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) defconfig
+	cd $(LINUX_SRC) && ARCH=$(ARCH) scripts/kconfig/merge_config.sh -m -O $(LINUX_OUT) \
+	    $(LINUX_OUT)/.config $(CFG)/linux-qemu-ota.fragment
+	$(MAKE) -C $(LINUX_SRC) O=$(LINUX_OUT) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) olddefconfig
+	$(SCRIPTS)/verify-config.sh $(CFG)/linux-qemu-ota.fragment $@
+
+kernel: $(KERNEL_IMAGE)
+$(KERNEL_IMAGE): $(LINUX_OUT)/.config
+	$(MAKE) -C $(LINUX_SRC) O=$(LINUX_OUT) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) -j$(JOBS) Image
+
+# ---------------------------------------------------------------- initramfs
+# A single static /init (no busybox) that proves userspace runs, prints what
+# later stages depend on, then powers the VM off so tests terminate cleanly.
+initramfs: $(INITRAMFS)
+$(INITRAMFS): $(TOP)/initramfs/init.c $(TOP)/initramfs/initramfs.list $(LINUX_SRC)/Makefile
+	mkdir -p $(OUT)/initramfs
+	$(CROSS_COMPILE)gcc -static -Os -Wall -o $(OUT)/initramfs/init $(TOP)/initramfs/init.c
+	gcc -O2 -o $(OUT)/gen_init_cpio $(LINUX_SRC)/usr/gen_init_cpio.c
+	cd $(OUT)/initramfs && $(OUT)/gen_init_cpio $(TOP)/initramfs/initramfs.list | gzip -9 >$@
+
+# ---------------------------------------------------------------- boot disk
+bootscr: $(BOOT_SCR)
+$(BOOT_SCR): $(TOP)/boot.cmd
+	mkdir -p $(OUT)
+	mkimage -A arm64 -O linux -T script -C none -n "stage1 boot script" -d $< $@
+
+# GPT disk with one FAT32 partition (1 MiB offset) holding Image, initramfs
+# and boot.scr. Built without root: sfdisk on a file + mtools at an offset.
+bootimg: $(BOOT_IMG)
+$(BOOT_IMG): $(KERNEL_IMAGE) $(INITRAMFS) $(BOOT_SCR)
+	rm -f $@ && truncate -s $(BOOT_IMG_SIZE) $@
+	printf 'label: gpt\nstart=2048, type=uefi, name=boot\n' | sfdisk -q $@
+	mformat -i $@@@1M -F -v BOOT ::
+	mcopy -i $@@@1M $(KERNEL_IMAGE) $(INITRAMFS) $(BOOT_SCR) ::
+	mdir -i $@@@1M ::
+
+# ---------------------------------------------------------------- pflash
+# flash0: U-Boot at offset 0 (CPU reset vector), padded to 64 MiB.
+# flash1: environment bank. Created ONCE and never rebuilt by `make`, so
+#         `saveenv` data survives rebuilds. `make reset-env` wipes it.
+flash: $(FLASH0) $(FLASH1)
+$(FLASH0): $(UBOOT_BIN)
+	rm -f $@ && truncate -s $(FLASH_SIZE) $@
+	dd if=$< of=$@ conv=notrunc status=none
+
+$(FLASH1):
+	mkdir -p $(OUT)
+	head -c $(FLASH_SIZE) /dev/zero | tr '\000' '\377' >$@   # erased NOR reads 0xFF
+
+reset-env:
+	rm -f $(FLASH1) && $(MAKE) $(FLASH1)
+
+# ---------------------------------------------------------------- run / test
+run: all
+	qemu-system-aarch64 $(QEMU_ARGS) -nographic
+
+test: test-boot test-env
+
+test-boot: all
+	mkdir -p logs
+	$(SCRIPTS)/test-boot.sh logs/boot-serial.log
+
+test-env: all
+	mkdir -p logs
+	$(SCRIPTS)/test-env.exp logs/env-persistence.log
+
+# ---------------------------------------------------------------- cleanup
+clean:
+	rm -rf $(OUT)
+
+distclean: clean
+	rm -rf $(SRC)

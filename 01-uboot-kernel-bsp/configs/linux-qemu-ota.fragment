@@ -1,0 +1,44 @@
+# Linux config fragment merged on top of arm64 `defconfig`.
+# Everything is built-in (=y): Stage 1 boots without loadable modules, and
+# later stages must mount rootfs / RAUC bundles before /lib/modules exists.
+CONFIG_LOCALVERSION="-arm64-ota"
+# CONFIG_LOCALVERSION_AUTO is not set
+
+# --- virtio: QEMU virt disk, net, console, RNG ---------------------------
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_MMIO=y
+CONFIG_VIRTIO_PCI=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_VIRTIO_NET=y
+CONFIG_VIRTIO_CONSOLE=y
+CONFIG_HW_RANDOM_VIRTIO=y
+
+# --- block / filesystems needed by the A/B layout and RAUC ---------------
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_XZ=y
+CONFIG_SQUASHFS_ZSTD=y
+CONFIG_OVERLAY_FS=y
+CONFIG_EXT4_FS=y
+CONFIG_VFAT_FS=y
+CONFIG_EFI_PARTITION=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_BLK_DEV_INITRD=y
+
+# --- device-mapper: RAUC 'verity' bundle format mounts via dm-verity -----
+CONFIG_MD=y
+CONFIG_BLK_DEV_DM=y
+CONFIG_DM_VERITY=y
+
+# --- MTD/CFI: lets Linux see the U-Boot env in pflash (fw_printenv, RAUC) -
+CONFIG_MTD=y
+CONFIG_MTD_BLOCK=y
+CONFIG_MTD_CFI=y
+CONFIG_MTD_CFI_INTELEXT=y
+CONFIG_MTD_PHYSMAP=y
+CONFIG_MTD_PHYSMAP_OF=y
+
+# --- watchdog: i6300esb on QEMU's PCI bus, used for Stage 3 rollback -----
+CONFIG_WATCHDOG=y
+CONFIG_I6300ESB_WDT=y
