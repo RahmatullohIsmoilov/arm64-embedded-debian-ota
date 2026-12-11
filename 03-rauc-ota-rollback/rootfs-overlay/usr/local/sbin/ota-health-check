@@ -1,0 +1,18 @@
+#!/bin/sh
+# Decide whether this boot is healthy enough to commit the running slot.
+# Called by rauc-mark-good.service after multi-user.target. Exit 0 = healthy.
+# Extend with product checks (application up, connectivity, self-test, ...).
+
+if ! systemctl is-active --quiet multi-user.target; then
+    echo "ota-health-check: multi-user.target is not active" >&2
+    exit 1
+fi
+
+failed=$(systemctl list-units --state=failed --plain --no-legend --no-pager | awk '{print $1}')
+if [ -n "$failed" ]; then
+    echo "ota-health-check: failed units: $failed" >&2
+    exit 1
+fi
+
+echo "ota-health-check: healthy (slot $(sed -n 's/.*rauc\.slot=\([AB]\).*/\1/p' /proc/cmdline))"
+exit 0

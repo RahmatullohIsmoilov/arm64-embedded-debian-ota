@@ -1,6 +1,6 @@
 # Stage 1: ARM64 boot chain on QEMU (U-Boot → boot.scr → Linux)
 
-Mainline **U-Boot v2026.10** and **Linux v7.3**, cross-compiled for
+Mainline **U-Boot v2026.10** and **Linux 6.18 LTS (v6.18.67)**, cross-compiled for
 `qemu-system-aarch64 -machine virt`. U-Boot runs from emulated NOR flash, keeps
 its environment and boot counter in a second flash bank that survives power
 cycles, sources a `boot.scr` from a GPT disk, and boots the kernel into a tiny
@@ -10,7 +10,7 @@ initramfs that reports what it sees and powers the VM off.
  pflash0 (64 MiB, read-only)   pflash1 (64 MiB)            virtio-blk disk (GPT)
  ┌──────────────┐              ┌──────────────────┐        ┌─ p1 FAT32 "BOOT" ───────┐
  │ u-boot.bin   │──reset──▶    │ env @ 0x04000000 │        │ boot.scr                │
- │ @ 0x00000000 │  U-Boot ────▶│ bootcount,       │        │ Image (Linux v7.3)      │
+ │ @ 0x00000000 │  U-Boot ────▶│ bootcount,       │        │ Image (Linux 6.18 LTS)  │
  └──────────────┘   │          │ upgrade_available│        │ initramfs.cpio.gz       │
                     │          └──────────────────┘        └─────────────────────────┘
                     └─ bootcmd: load virtio 0:1 boot.scr ─▶ booti Image initrd fdt ─▶ /init
@@ -26,7 +26,7 @@ make run         # interactive; press a key at the countdown for the U-Boot shel
 make test        # headless: full boot chain + env/bootcount persistence
 ```
 
-Pin other versions with `make UBOOT_VERSION=v2026.07 LINUX_VERSION=v7.2`.
+Pin other versions with `make UBOOT_VERSION=v2026.07 LINUX_VERSION=v6.18.60` (see [Kernel version](#kernel-version) before going past 6.18).
 
 The kernel config is chosen with `KCONFIG` (see [Kernel configuration](#kernel-configuration)):
 
@@ -35,13 +35,15 @@ make all                     # KCONFIG=minimal (default): ~7 min kernel build on
 make all KCONFIG=defconfig   # arm64 defconfig + OTA options: ~32 min on 2 cores
 ```
 
-Each config builds into its own `out/linux-<KCONFIG>/` and `out/boot-<KCONFIG>.img`,
-so switching back and forth never rebuilds the other.
+Each kernel version and config builds into its own `out/linux-<version>-<KCONFIG>/`,
+so switching back and forth never rebuilds the other. The result is published
+as `out/Image-<KCONFIG>` (that's what Stage 2 picks up), and the boot disk is
+`out/boot-<KCONFIG>.img`.
 
 | Target | Output |
 |---|---|
 | `make uboot` | `out/u-boot/u-boot.bin` (config checked against the fragment) and `out/u-boot/u-boot-initial-env` (default env as text, installed into Linux by Stage 2) |
-| `make kernel` | `out/linux-<KCONFIG>/arch/arm64/boot/Image` (config checked against the fragments) |
+| `make kernel` | `out/Image-<KCONFIG>`, built in `out/linux-<version>-<KCONFIG>/` (config checked against the fragments) |
 | `make initramfs` | `out/initramfs.cpio.gz`: static `/init`, no busybox |
 | `make bootscr` | `out/boot.scr` from `boot.cmd` |
 | `make bootimg` | `out/boot-<KCONFIG>.img`: GPT + FAT32 partition, built without root |
@@ -128,10 +130,29 @@ qemu-system-aarch64 \
 build if Kconfig quietly dropped any requested option because of an unmet
 dependency.
 
+## Kernel version
+
+The default is **Linux 6.18 LTS** from the kernel.org stable tree, currently
+v6.18.67 (`LINUX_VERSION`, `LINUX_REPO`). 6.18 is the newest long-term kernel,
+with a projected EOL of December 2028. Products ship an LTS kernel and take its
+point releases, rather than chasing mainline.
+
+This stage originally used mainline v7.3. Stage 3 forced the change:
+**Linux 6.19 changed the dm-verity status format**, and Debian 13's RAUC 1.13
+rejects it (`Unexpected dm-verity status 'V -'`). The fix is in RAUC 1.15.1,
+which Debian stable doesn't ship. Matching the kernel to the distribution's
+userspace is the realistic answer. Don't raise `LINUX_VERSION` past 6.18
+unless RAUC is ≥ 1.15.1.
+
 ## Kernel configuration
 
 Two configs, picked with `KCONFIG=`. Both get `configs/linux-qemu-ota.fragment`
 on top, and both pass the same tests.
+
+With today's default (6.18.67 LTS, minimal, 2 cores) the kernel builds in
+**6 min 33 s**, the Image is **9.1 MiB**, and `/init` starts at **0.53 s**.
+The comparison below was measured earlier with v7.3; the minimal/defconfig
+proportions are the same.
 
 | | `KCONFIG=minimal` (default) | `KCONFIG=defconfig` |
 |---|---|---|
@@ -153,7 +174,7 @@ leaves on, so this file lists only what QEMU virt actually has and what
 userspace needs. arm64 itself selects the GIC, arch timer, PSCI and AMBA bus,
 so they are not listed.
 
-* **Board devices**: `SERIAL_AMBA_PL011` (+console) for `ttyAMA0`, `RTC_DRV_PL031`, `PCI_HOST_GENERIC` (ECAM; the i6300esb watchdog sits on PCI), `HW_RANDOM`.
+* **Board devices**: `SERIAL_AMBA_PL011` (+console) for `ttyAMA0`, `RTC_DRV_PL031` + `RTC_HCTOSYS` (sets the clock from the RTC at boot; without it the clock is wrong and RAUC rejects certificates as "not yet valid", see Stage 3), `PCI_HOST_GENERIC` (ECAM; the i6300esb watchdog sits on PCI), `HW_RANDOM`.
 * **Parent menus** that would otherwise hide the OTA options: `VIRTIO_MENU`, `BLK_DEV`, `NETDEVICES`, `NET_CORE`, `MISC_FILESYSTEMS`. `verify-config.sh` caught each of these as a `MISSING:` line on the first attempt.
 * **Networking**: `NET`, `UNIX`, `INET`, `IPV6`, `PACKET`.
 * **Filesystems**: `TMPFS` (+ACL, xattr), `AUTOFS_FS`, `EXT4_FS_POSIX_ACL`, `NLS_CODEPAGE_437` + `NLS_ISO8859_1` (vfat mounts fail without them), `CRYPTO_SHA256` (dm-verity).

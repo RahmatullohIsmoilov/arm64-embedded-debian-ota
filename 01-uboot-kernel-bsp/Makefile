@@ -9,7 +9,8 @@
 #   KCONFIG=minimal    allnoconfig + only what QEMU virt and the OTA stack need
 #                      (~10x fewer files to compile than defconfig)
 #   KCONFIG=defconfig  arm64 defconfig + OTA fragment (every ARM64 SoC driver)
-# Each lives in its own out/linux-<KCONFIG>/, so switching does not rebuild.
+# Each lives in its own out/linux-<version>-<KCONFIG>/, so switching does not
+# rebuild; the result is published as out/Image-<KCONFIG>.
 #
 # All build output goes to out/ (out-of-tree builds); sources live in src/.
 
@@ -21,9 +22,13 @@ CROSS_COMPILE  ?= aarch64-linux-gnu-
 JOBS           ?= $(shell nproc)
 
 UBOOT_VERSION  ?= v2026.10
-LINUX_VERSION  ?= v7.3
+# 6.18 is the current LTS kernel (kernel.org: EOL Dec 2028). Not newer:
+# Linux >= 6.19 changed the dm-verity status format, which Debian 13's
+# RAUC 1.13 rejects ("Unexpected dm-verity status 'V -'"; fixed in RAUC 1.15.1).
+LINUX_VERSION  ?= v6.18.67
 UBOOT_REPO     ?= https://github.com/u-boot/u-boot.git
-LINUX_REPO     ?= https://github.com/torvalds/linux.git
+# Stable tree: LTS point releases (v6.18.N) are tagged here, not in Linus' tree.
+LINUX_REPO     ?= https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
 
 TOP            := $(CURDIR)
 SRC            := $(TOP)/src
@@ -32,20 +37,23 @@ CFG            := $(TOP)/configs
 SCRIPTS        := $(TOP)/scripts
 
 UBOOT_SRC      := $(SRC)/u-boot
-LINUX_SRC      := $(SRC)/linux
+# Version in the directory names: switching LINUX_VERSION never mixes trees.
+LINUX_SRC      := $(SRC)/linux-$(LINUX_VERSION)
 UBOOT_OUT      := $(OUT)/u-boot
 KCONFIG        ?= minimal
 ifeq ($(filter $(KCONFIG),minimal defconfig),)
 $(error KCONFIG must be 'minimal' or 'defconfig', got '$(KCONFIG)')
 endif
-LINUX_OUT      := $(OUT)/linux-$(KCONFIG)
+LINUX_OUT      := $(OUT)/linux-$(LINUX_VERSION)-$(KCONFIG)
 
 UBOOT_BIN      := $(UBOOT_OUT)/u-boot.bin
 # U-Boot's compiled-in default environment as text. Linux installs it as
 # /etc/u-boot-initial-env so fw_setenv on a never-saved env starts from the
 # real defaults (incl. bootcmd) instead of writing an env with only its own vars.
 UBOOT_ENV      := $(UBOOT_OUT)/u-boot-initial-env
-KERNEL_IMAGE   := $(LINUX_OUT)/arch/arm64/boot/Image
+KERNEL_BUILT   := $(LINUX_OUT)/arch/arm64/boot/Image
+# Published copy with a version-independent name; Stage 2 picks it up here.
+KERNEL_IMAGE   := $(OUT)/Image-$(KCONFIG)
 INITRAMFS      := $(OUT)/initramfs.cpio.gz
 BOOT_SCR       := $(OUT)/boot.scr
 BOOT_IMG       := $(OUT)/boot-$(KCONFIG).img
@@ -126,8 +134,11 @@ $(LINUX_OUT)/.config: $(LINUX_SRC)/Makefile $(CFG)/linux-qemu-ota.fragment
 endif
 
 kernel: $(KERNEL_IMAGE)
-$(KERNEL_IMAGE): $(LINUX_OUT)/.config
+$(KERNEL_BUILT): $(LINUX_OUT)/.config
 	$(KMAKE) -j$(JOBS) Image
+
+$(KERNEL_IMAGE): $(KERNEL_BUILT)
+	cp $< $@
 
 # ---------------------------------------------------------------- initramfs
 # A single static /init (no busybox) that proves userspace runs, prints what
@@ -152,7 +163,8 @@ $(BOOT_IMG): $(KERNEL_IMAGE) $(INITRAMFS) $(BOOT_SCR)
 	rm -f $@ && truncate -s $(BOOT_IMG_SIZE) $@
 	printf 'label: gpt\nstart=2048, type=uefi, name=boot\n' | sfdisk -q $@
 	mformat -i $@@@1M -F -v BOOT ::
-	mcopy -i $@@@1M $(KERNEL_IMAGE) $(INITRAMFS) $(BOOT_SCR) ::
+	mcopy -i $@@@1M $(KERNEL_IMAGE) ::Image
+	mcopy -i $@@@1M $(INITRAMFS) $(BOOT_SCR) ::
 	mdir -i $@@@1M ::
 
 # ---------------------------------------------------------------- pflash

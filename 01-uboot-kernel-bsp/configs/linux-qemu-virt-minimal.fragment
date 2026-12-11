@@ -33,6 +33,10 @@ CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
 CONFIG_RTC_CLASS=y
 # RTC @ 0x09010000 -> wall-clock time
 CONFIG_RTC_DRV_PL031=y
+# Set the system clock from the RTC at boot. Without it (allnoconfig default)
+# the clock starts in 1970 and systemd bumps it only to its own build date, so
+# RAUC rejects freshly issued signing certificates as "not yet valid".
+CONFIG_RTC_HCTOSYS=y
 CONFIG_PCI=y
 # ECAM host bridge (i6300esb watchdog lives on PCI)
 CONFIG_PCI_HOST_GENERIC=y

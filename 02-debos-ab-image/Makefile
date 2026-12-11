@@ -14,19 +14,24 @@ SHELL         := /bin/bash
 
 TOP           := $(CURDIR)
 STAGE1        := $(abspath $(TOP)/../01-uboot-kernel-bsp)
-BUILD         := $(TOP)/build
-STAGING       := $(BUILD)/staging
+# BUILD / IMAGE_NAME / DEBOS_EXTRA / IMAGE_EXTRA_DEPS can be overridden by a
+# later stage that reuses this recipe (Stage 3 adds RAUC config this way).
+BUILD         ?= $(TOP)/build
+# staging is referenced by the recipe relative to this directory: never moves
+STAGING       := $(TOP)/build/staging
 SCRIPTS       := $(TOP)/scripts
 
 SUITE         ?= trixie
 MIRROR        ?= https://deb.debian.org/debian
 KCONFIG       ?= minimal
-IMAGE_NAME    := debian-arm64-ab.img
+IMAGE_NAME    ?= debian-arm64-ab.img
+DEBOS_EXTRA   ?=
+IMAGE_EXTRA_DEPS ?=
 IMAGE         := $(BUILD)/$(IMAGE_NAME)
 
 # Stage 1 outputs this stage consumes
 UBOOT_FLASH0  := $(STAGE1)/out/flash0.img
-KERNEL_IMAGE  := $(STAGE1)/out/linux-$(KCONFIG)/arch/arm64/boot/Image
+KERNEL_IMAGE  := $(STAGE1)/out/Image-$(KCONFIG)
 UBOOT_ENV     := $(STAGE1)/out/u-boot/u-boot-initial-env
 # Own env bank, so Stage 1 tests and Stage 2 experiments don't share state.
 FLASH1        := $(BUILD)/flash1.img
@@ -57,13 +62,29 @@ DISK_SNAPSHOT := -drive if=none,format=raw,id=disk0,file=$(IMAGE),snapshot=on
 RECIPE        := $(TOP)/debos-arm64-ab.yaml
 OVERLAYS      := $(shell find $(TOP)/overlays -type f)
 
-.PHONY: all deps staging image run ssh test reset-env clean FORCE
+.PHONY: all deps check-binfmt staging image run ssh test reset-env clean FORCE
 all: image
 
 deps:
 	sudo apt-get update
 	sudo apt-get install -y debos qemu-user-static binfmt-support debian-archive-keyring \
 	  parted u-boot-tools e2fsprogs dosfstools expect openssh-client
+	# qemu-user-static installs the ARM64 binfmt rule but it is not always
+	# active until systemd-binfmt reloads (seen as debootstrap "exit status 126").
+	sudo systemctl restart systemd-binfmt
+	$(MAKE) check-binfmt
+
+# The image build runs ARM64 programs inside the chroot. That only works if the
+# kernel hands ARM64 ELF files to qemu-aarch64, with the F (fix-binary) flag so
+# the interpreter is usable inside the chroot.
+BINFMT := /proc/sys/fs/binfmt_misc/qemu-aarch64
+check-binfmt:
+	@if ! grep -qx enabled $(BINFMT) 2>/dev/null || ! grep -q '^flags:.*F' $(BINFMT); then \
+	  echo "ERROR: ARM64 emulation (binfmt_misc qemu-aarch64 with flag F) is not active."; \
+	  echo "       Fix: sudo apt install qemu-user-static && sudo systemctl restart systemd-binfmt"; \
+	  echo "       Check: cat $(BINFMT)   (want 'enabled' and 'flags: ...F')"; \
+	  exit 1; fi
+	@echo "OK: ARM64 binfmt handler active ($$(grep ^interpreter $(BINFMT)))"
 
 # ------------------------------------------------------------ Stage 1 inputs
 # Always ask Stage 1's Makefile; it only rebuilds what changed, and make
@@ -95,10 +116,11 @@ $(STAGING)/uboot/boot.scr: $(TOP)/boot.cmd
 
 # ------------------------------------------------------------ image
 image: $(IMAGE)
-$(IMAGE): $(RECIPE) $(OVERLAYS) $(STAGED)
+$(IMAGE): $(RECIPE) $(OVERLAYS) $(STAGED) $(IMAGE_EXTRA_DEPS) | check-binfmt
 	rm -f $@
+	mkdir -p $(BUILD)
 	$(DEBOS) --artifactdir=$(BUILD) --scratchsize=6G \
-	    -t suite:$(SUITE) -t mirror:$(MIRROR) -t image:$(IMAGE_NAME) $(RECIPE)
+	    -t suite:$(SUITE) -t mirror:$(MIRROR) -t image:$(IMAGE_NAME) $(DEBOS_EXTRA) $(RECIPE)
 	sudo chown $$(id -u):$$(id -g) $@ 2>/dev/null || true
 	sfdisk -l $@
 
@@ -121,4 +143,4 @@ test: $(IMAGE) $(FLASH1) $(UBOOT_FLASH0)
 	QEMU_ARGS="$(QEMU_ARGS) $(DISK_SNAPSHOT)" $(SCRIPTS)/test-image.exp logs/test-image.log
 
 clean:
-	sudo rm -rf $(BUILD)
+	sudo rm -rf $(BUILD) $(TOP)/.debos-*

@@ -100,8 +100,10 @@ expect {
     timeout { die "no shell after login" }
 }
 # Fixed prompt, no colours/terminal noise, so output parsing is reliable.
-send "export PS1='T2# ' TERM=dumb; stty -echo; export SYSTEMD_PAGER= SYSTEMD_COLORS=0\r"
-expect -re {T2# $}
+send "dmesg -n 1; export PS1='T2# ' TERM=dumb; stty -echo; export SYSTEMD_PAGER= SYSTEMD_COLORS=0\r"
+# The echoed command contains "T2# " too and may arrive in chunks; only the
+# real prompt follows a newline (plus bash's bracketed-paste escape code).
+expect -re {\n[^\n]*T2# $}
 
 check "kernel cmdline: root=PARTLABEL=rootfs_a, rauc.slot=A" \
       "cat /proc/cmdline" {root=PARTLABEL=rootfs_a .*rauc\.slot=A}

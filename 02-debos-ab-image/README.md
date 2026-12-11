@@ -68,7 +68,7 @@ installation, with all ARM64 code running under `qemu-user` emulation.
 | Action | What it does |
 |---|---|
 | `debootstrap` | Debian `minbase` for arm64, **with `check-gpg: true` and an explicit keyring file**. On an Ubuntu host without `debian-archive-keyring`, debootstrap would otherwise only warn and install unverified packages. Pointing at the file makes that case fail. |
-| `apt` | `systemd-sysv udev dbus systemd-resolved rauc u-boot-tools libubootenv-tool mtd-utils openssh-server ca-certificates` and a few debugging tools, with `recommends: false` to stay small. |
+| `apt` | `systemd-sysv udev dbus systemd-resolved rauc rauc-service u-boot-tools libubootenv-tool mtd-utils e2fsprogs openssh-server ca-certificates` and a few debugging tools, with `recommends: false` to stay small. |
 | `overlay` ×3 | Config files; the Stage 1 kernel as `/boot/Image` and U-Boot's default env as `/etc/u-boot-initial-env`; `boot.scr` into `/uboot`, the directory that becomes the boot partition. |
 | `run` (chroot) | Hostname, root password, enables networkd/resolved/ssh, masks `systemd-firstboot` and `systemd-modules-load`, empties `machine-id`, deletes SSH host keys (see below). |
 | `image-partition` | 4-partition GPT. Partition names become GPT `PARTLABEL`s and filesystem labels. `rootfs_b` has no mountpoint, so it is formatted but left empty. |
@@ -100,6 +100,11 @@ UUID, which would break slot B.
 **`fw_printenv` comes from `libubootenv-tool`.** Since Debian 13,
 `u-boot-tools` only ships `mkimage` and related tools; `fw_printenv` and
 `fw_setenv` are in `libubootenv-tool`. Both are installed.
+
+**`rauc-service` is listed separately.** Debian splits RAUC into `rauc`
+(the binary) and `rauc-service` (`rauc.service` plus its D-Bus policy).
+Without the service, `rauc install` and `rauc status mark-good` fail with
+"Failed to contact rauc service".
 
 **`/etc/u-boot-initial-env` ships U-Boot's defaults.** On a new device the
 env bank has never been saved, so U-Boot runs on its compiled-in defaults.
@@ -177,4 +182,5 @@ forced U-Boot to word writes (Stage 1) doesn't affect Linux's write pattern.
 | `fw_printenv`: `Cannot open /dev/mtd0` | Kernel without `CONFIG_MTD_PHYSMAP_OF` / `MTD_CFI_INTELEXT` (Stage 1 OTA fragment), or the image booted with a different kernel. |
 | `ssh.service` fails on boot | The drop-in in `/etc/systemd/system/ssh.service.d/` must reset `ExecStartPre=` so `ssh-keygen -A` runs before `sshd -t`. |
 | `make ssh`: connection refused | Only works while `make run` is running; the first boot also spends a few seconds generating host keys. |
+| `exit status 126` right after debootstrap's downloads | ARM64 emulation isn't active. `make check-binfmt` (run automatically before every image build) says what to do: `sudo systemctl restart systemd-binfmt`. `make deps` now does this itself. |
 | `make image` rebuilds every time | It shouldn't: it rebuilds only when the recipe, overlays, `boot.cmd` or the Stage 1 kernel/env change. Ask make for the reason: `make --debug=b -n image`. |

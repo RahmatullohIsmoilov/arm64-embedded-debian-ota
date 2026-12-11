@@ -1,0 +1,230 @@
+#!/usr/bin/expect -f
+# Stage 3 end-to-end OTA test. ONE QEMU process for the whole run: guest
+# reboots and U-Boot resets stay inside it, so the snapshot disk keeps every
+# change across reboots (and is discarded at the end). The env bank starts
+# erased (make test runs reset-env first).
+#
+#   1  Boot slot A (v1.0.0). rauc-mark-good commits it (BOOT_A_LEFT back to 3).
+#   2  rauc install update-v2.raucb -> writes slot B, BOOT_ORDER="B A". Reboot.
+#   3  Boot slot B (v2.0.0), marked good, rootfs grown to the full partition.
+#   4  rauc install update-broken-init.raucb -> writes slot A, BOOT_ORDER="A B".
+#      Reboot.
+#   5  ROLLBACK: slot A panics on every boot ("Attempted to kill init"), U-Boot
+#      burns its 3 attempts, then boots slot B. Verify v2.0.0 runs and A is bad.
+#   6  (TEST_UNHEALTHY=1) update-unhealthy.raucb into A: systemd boots but a unit
+#      fails, the health check refuses mark-good and reboots: 3 times, then B.
+#
+# Usage: QEMU_ARGS=... test-ota.exp <logfile>     (make test sets QEMU_ARGS)
+# NB: multi-branch `expect { }` blocks must span lines (one-line = one pattern).
+
+set logfile [expr {[llength $argv] ? [lindex $argv 0] : "ota-serial.log"}]
+set qemu_args [split [string trim [regsub -all {\s+} $env(QEMU_ARGS) " "]] " "]
+set unhealthy [expr {[info exists env(TEST_UNHEALTHY)] && $env(TEST_UNHEALTHY) eq "1"}]
+set password "root"
+# generous: each boot saves the env (~30 s word-by-word flash writes in QEMU 8.2)
+# and boots systemd under TCG; small VMs are several times slower.
+set timeout 1200
+log_file -noappend $logfile
+
+proc die {msg} {
+    send_user "\nFAIL: $msg\n"
+    exit 1
+}
+proc ok {msg} {
+    send_user "\nok   $msg\n"
+}
+
+# Run a command in the guest (stty -echo is set): return its trimmed output.
+# The end marker keeps asynchronous kernel messages (e.g. "EXT4-fs mounted",
+# which can land after the prompt) from being mistaken for the end of output.
+proc sh {c} {
+    send "$c; echo @@end@@\r"
+    expect {
+        -re "^(.*)@@end@@\r*\n" {
+            set out [string map {"\r" ""} $expect_out(1,string)]
+            # rauc colours some words (e.g. "bad" in red) even with TERM=dumb
+            regsub -all {\x1b\[[0-9;]*m} $out "" out
+            set out [string trim $out]
+            expect -re {T3# $}
+            return $out
+        }
+        timeout { die "guest command hung: $c" }
+        eof     { die "QEMU exited during: $c" }
+    }
+}
+proc check {desc cmd pattern} {
+    set out [sh $cmd]
+    if {![regexp -- $pattern $out]} {
+        die "$desc\n  command: $cmd\n  output:  $out\n  wanted:  /$pattern/"
+    }
+    ok $desc
+    return $out
+}
+
+# Wait for U-Boot's slot decision; return the slot letter.
+proc expect_slot {} {
+    expect {
+        -re {== RAUC: booting slot ([AB]), ([0-9]+) attempts left} {
+            return $expect_out(1,string)
+        }
+        timeout { die "U-Boot never selected a slot" }
+        eof     { die "QEMU exited" }
+    }
+}
+
+proc login {} {
+    global password
+    expect {
+        "debian-ab login:" { send "root\r" }
+        "Kernel panic"     { die "unexpected kernel panic" }
+        timeout { die "no login prompt" }
+    }
+    expect {
+        "Password:" { send "$password\r" }
+        timeout { die "no password prompt" }
+    }
+    expect {
+        -re {root@debian-ab:[^#]*# $} {}
+        "Login incorrect" { die "login rejected" }
+        timeout { die "no shell" }
+    }
+    send "dmesg -n 1; export PS1='T3# ' TERM=dumb SYSTEMD_PAGER= SYSTEMD_COLORS=0; stty -echo\r"
+    # The echoed command contains "T3# " too and may arrive in chunks; only the
+    # real prompt follows a newline (plus bash's bracketed-paste escape code).
+    expect -re {\n[^\n]*T3# $}
+}
+
+# After login: wait for boot to finish and for rauc-mark-good to commit the slot.
+proc committed {slot} {
+    set state [sh "systemctl is-system-running --wait"]
+    if {$state ne "running"} {
+        send_user "\n[sh {systemctl --failed --no-legend; journalctl -b -u rauc-mark-good --no-pager | tail -5}]\n"
+        die "system state '$state' in slot $slot"
+    }
+    check "slot $slot: rauc-mark-good ran" "systemctl is-active rauc-mark-good" {^active$}
+    check "slot $slot: committed (BOOT_${slot}_LEFT reset to 3)" \
+          "fw_printenv -n BOOT_${slot}_LEFT" {^3$}
+}
+
+proc install {bundle} {
+    sh "mountpoint -q /mnt || mount -o ro /dev/disk/by-label/updates /mnt >/dev/null 2>&1"
+    set out [sh "rauc install /mnt/$bundle 2>&1; echo rc=\$?"]
+    if {![regexp {rc=0$} $out]} { die "rauc install $bundle failed:\n$out" }
+    ok "rauc install $bundle"
+}
+
+proc reboot_guest {} {
+    send "systemctl reboot\r"
+    expect {
+        "reboot: Restarting system" {}
+        timeout { die "guest did not reboot" }
+    }
+}
+
+spawn qemu-system-aarch64 {*}$qemu_args -display none -serial stdio -monitor none
+
+# ---------------------------------------------------------------- 1
+send_user "\n### 1: first boot, slot A (v1.0.0)\n"
+if {[expect_slot] ne "A"} { die "first boot did not pick slot A" }
+ok "U-Boot booted slot A"
+login
+check "kernel cmdline rauc.slot=A" "cat /proc/cmdline" {rauc\.slot=A}
+check "running v1.0.0" "cat /etc/ota-version" {^1\.0\.0$}
+# Certificate validity depends on it: RAUC rejected bundles as "not yet valid"
+# when the kernel lacked CONFIG_RTC_HCTOSYS and the clock sat in the past.
+check "system clock set from the RTC (today's date)" \
+      "date -u +%F" "^[clock format [clock seconds] -format %Y-%m-%d -gmt 1]$"
+committed A
+check "rauc status: booted from rootfs.0 (A)" "rauc status" {Booted from: rootfs\.0 \(A\)}
+check "watchdog device present (i6300esb)" "ls /dev/watchdog0" {^/dev/watchdog0$}
+
+# ---------------------------------------------------------------- 2
+send_user "\n### 2: install update-v2.raucb (good update) into slot B\n"
+install update-v2.raucb
+check "BOOT_ORDER now prefers B" "fw_printenv -n BOOT_ORDER" {^B A$}
+check "slot B has 3 fresh attempts" "fw_printenv -n BOOT_B_LEFT" {^3$}
+reboot_guest
+
+# ---------------------------------------------------------------- 3
+send_user "\n### 3: boot the update in slot B\n"
+if {[expect_slot] ne "B"} { die "after a good install U-Boot did not boot slot B" }
+ok "U-Boot booted slot B"
+login
+check "kernel cmdline rauc.slot=B" "cat /proc/cmdline" {rauc\.slot=B}
+check "running v2.0.0" "cat /etc/ota-version" {^2\.0\.0$}
+committed B
+check "rauc status: booted from rootfs.1 (B)" "rauc status" {Booted from: rootfs\.1 \(B\)}
+check "slot B fs grown to the partition (resize=true)" \
+      "df -BM --output=size / | tail -1" {^ *1[45][0-9][0-9]M$}
+
+# ---------------------------------------------------------------- 4
+send_user "\n### 4: install update-broken-init.raucb into slot A\n"
+install update-broken-init.raucb
+check "BOOT_ORDER now prefers A (the broken update)" "fw_printenv -n BOOT_ORDER" {^A B$}
+reboot_guest
+
+# ---------------------------------------------------------------- 5
+send_user "\n### 5: broken slot A must exhaust its attempts and roll back to B\n"
+for {set i 1} {$i <= 3} {incr i} {
+    if {[expect_slot] ne "A"} { die "attempt $i: expected U-Boot to try slot A" }
+    expect {
+        "Kernel panic - not syncing: Attempted to kill init" { ok "attempt $i/3 on slot A: kernel panic (broken init)" }
+        "debian-ab login:" { die "broken slot A booted to a login prompt?!" }
+        timeout { die "attempt $i: no panic from the broken init" }
+    }
+}
+expect {
+    "== RAUC: slot A has no attempts left, skipping it ==" { ok "U-Boot: slot A out of attempts, skipping it" }
+    timeout { die "U-Boot did not give up on slot A" }
+}
+if {[expect_slot] ne "B"} { die "rollback did not boot slot B" }
+ok "U-Boot rolled back to slot B"
+login
+check "rolled back: cmdline rauc.slot=B" "cat /proc/cmdline" {rauc\.slot=B}
+check "rolled back: running v2.0.0 again" "cat /etc/ota-version" {^2\.0\.0$}
+committed B
+check "slot A stays marked bad (BOOT_A_LEFT=0)" "fw_printenv -n BOOT_A_LEFT" {^0$}
+check "rauc status reports slot A bad" \
+      "rauc status --detailed | awk '/\\\[rootfs.0\\\]/{f=1} f && /boot status:/{print \$3; exit}'" {^bad$}
+check "slot A holds the broken bundle (2.0.1-broken-init)" \
+      "rauc status --detailed | awk '/\\\[rootfs.0\\\]/{f=1} f && /version=/{print; exit}'" {version=2\.0\.1-broken-init}
+
+# ---------------------------------------------------------------- 6
+if {$unhealthy} {
+    send_user "\n### 6: unhealthy update (systemd runs, an app unit fails) into slot A\n"
+    install update-unhealthy.raucb
+    reboot_guest
+    for {set i 1} {$i <= 3} {incr i} {
+        if {[expect_slot] ne "A"} { die "unhealthy attempt $i: expected slot A" }
+        expect {
+            "ota-health-check: failed units: ota-demo-fail.service" { ok "attempt $i/3 on slot A: health check found the failed unit" }
+            "debian-ab login:" { die "unhealthy slot A reached a login prompt without failing the health check" }
+            timeout { die "unhealthy attempt $i: health check never failed" }
+        }
+        expect {
+            -re {Failed to start [^\r\n]*rauc-mark-good} { ok "attempt $i/3: rauc-mark-good refused to commit slot A" }
+            timeout { die "unhealthy attempt $i: rauc-mark-good did not fail" }
+        }
+        expect {
+            "reboot: Restarting system" { ok "attempt $i/3: FailureAction=reboot" }
+            timeout { die "unhealthy attempt $i: no reboot" }
+        }
+    }
+    expect {
+        "== RAUC: slot A has no attempts left, skipping it ==" { ok "U-Boot: slot A out of attempts" }
+        timeout { die "U-Boot did not give up on unhealthy slot A" }
+    }
+    if {[expect_slot] ne "B"} { die "unhealthy rollback did not boot slot B" }
+    login
+    check "unhealthy rolled back: running v2.0.0" "cat /etc/ota-version" {^2\.0\.0$}
+    committed B
+}
+
+send "poweroff\r"
+expect {
+    eof {}
+    timeout { die "guest did not power off" }
+}
+wait
+send_user "\nPASS: A->B update committed; broken update rolled back automatically[expr {$unhealthy ? { (also the unhealthy case)} : {}}]\n"
+exit 0

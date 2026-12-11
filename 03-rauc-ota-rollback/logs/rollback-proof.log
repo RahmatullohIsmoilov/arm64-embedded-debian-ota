@@ -1,0 +1,120 @@
+# Rollback proof, extracted from ota-serial.log (2026-12-11T18:22:38Z)
+# Lines: test phases (###), checks (ok/FAIL), U-Boot RAUC decisions (== RAUC),
+# installs, kernel cmdline slot, the injected failures (OTA-DEMO), panics, reboots.
+
+### 1: first boot, slot A (v1.0.0)
+== RAUC: BOOT_ORDER=[A B] BOOT_A_LEFT=3 BOOT_B_LEFT=3 ==
+== RAUC: booting slot A, 2 attempts left after thi
+ok   U-Boot booted slot A
+Kernel command line: console=ttyAMA0,115200 earlycon=pl011,0x9000000 root=PARTLABEL=rootfs_a rootfstype=ext4 rootwait rw panic=5 rauc.slot=A 
+ota-health-check[161]: ota-health-check: healthy (slot A)
+ok   kernel cmdline rauc.slot=A
+ok   running v1.0.0
+ok   system clock set from the RTC (today's date)
+ok   slot A: rauc-mark-good ran
+ok   slot A: committed (BOOT_A_LEFT reset to 3)
+ok   rauc status: booted from rootfs.0 (A)
+ok   watchdog device present (i6300esb)
+### 2: install update-v2.raucb (good update) into slot B
+Installing `/mnt/update-v2.raucb` succeeded
+ok   rauc install update-v2.raucb
+ok   BOOT_ORDER now prefers B
+ok   slot B has 3 fresh attempts
+reboot: Restarting system
+### 3: boot the update in slot B
+== RAUC: BOOT_ORDER=[B A] BOOT_A_LEFT=3 BOOT_B_LEFT=3 ==
+== RAUC: booting slot B, 2 attempts left afte
+ok   U-Boot booted slot B
+Kernel command line: console=ttyAMA0,115200 earlycon=pl011,0x9000000 root=PARTLABEL=rootfs_b rootfstype=ext4 rootwait rw panic=5 rauc.slot=B 
+[!p]104[?7h[!p]104[?7h[   46.315452] ota-health-check[166]: ota-health-check: healthy (slot B)
+ok   kernel cmdline rauc.slot=B
+ok   running v2.0.0
+ok   slot B: rauc-mark-good ran
+ok   slot B: committed (BOOT_B_LEFT reset to 3)
+ok   rauc status: booted from rootfs.1 (B)
+ok   slot B fs grown to the partition (resize=true)
+### 4: install update-broken-init.raucb into slot A
+Installing `/mnt/update-broken-init.raucb` succeeded
+ok   rauc install update-broken-init.raucb
+ok   BOOT_ORDER now prefers A (the broken update)
+reboot: Restarting system
+### 5: broken slot A must exhaust its attempts and roll back to B
+== RAUC: BOOT_ORDER=[A B] BOOT_A_LEFT=3 BOOT_B_LEFT=3 ==
+== RAUC: booting slot A, 2 attempts left after this one ==
+Kernel command line: console=ttyAMA0,115200 earlycon=pl011,0x9000000 root=PARTLABEL=rootfs_a rootfstype=ext4 rootwait rw panic=5 rauc.slot=A 
+OTA-DEMO: this update ships a broken /sbin/init; exiting so the kernel panics
+Kernel panic - not syncing: Attempted to kill init! ex
+ok   attempt 1/3 on slot A: kernel panic (broken init)
+Rebooting in 5 seconds..
+== RAUC: BOOT_ORDER=[A B] BOOT_A_LEFT=2 BOOT_B_LEFT=3 ==
+== RAUC: booting slot A, 1 attempts left after this one ==
+Kernel command line: console=ttyAMA0,115200 earlycon=pl011,0x9000000 root=PARTLABEL=rootfs_a rootfstype=ext4 rootwait rw panic=5 rauc.slot=A 
+OTA-DEMO: this update ships a broken /sbin/init; exiting so the kernel panics
+Kernel panic - not syncing: Attempted to kill init! exitco
+ok   attempt 2/3 on slot A: kernel panic (broken init)
+Rebooting in 5 seconds..
+== RAUC: BOOT_ORDER=[A B] BOOT_A_LEFT=1 BOOT_B_LEFT=3 ==
+== RAUC: booting slot A, 0 attempts left after this one ==
+Kernel command line: console=ttyAMA0,115200 earlycon=pl011,0x9000000 root=PARTLABEL=rootfs_a rootfstype=ext4 rootwait rw panic=5 rauc.slot=A 
+OTA-DEMO: this update ships a broken /sbin/init; exiting so the kernel panics
+Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000100
+ok   attempt 3/3 on slot A: kernel panic (broken init)
+Rebooting in 5 seconds..
+== RAUC: BOOT_ORDER=[A B] BOOT_A_LEFT=0 BOOT_B_LEFT=3 ==
+== RAUC: slot A has no attempts left, skipping it ==
+ok   U-Boot: slot A out of attempts, skipping it
+== RAUC: booting slot B, 2 attempts left after this one ==
+ok   U-Boot rolled back to slot B
+Kernel command line: console=ttyAMA0,115200 earlycon=pl011,0x9000000 root=PARTLABEL=rootfs_b rootfstype=ext4 rootwait rw panic=5 rauc.slot=B 
+ota-health-check[150]: ota-health-check: healthy (slot B)
+ok   rolled back: cmdline rauc.slot=B
+ok   rolled back: running v2.0.0 again
+ok   slot B: rauc-mark-good ran
+ok   slot B: committed (BOOT_B_LEFT reset to 3)
+ok   slot A stays marked bad (BOOT_A_LEFT=0)
+ok   rauc status reports slot A bad
+ok   slot A holds the broken bundle (2.0.1-broken-init)
+### 6: unhealthy update (systemd runs, an app unit fails) into slot A
+Installing `/mnt/update-unhealthy.raucb` succeeded
+ok   rauc install update-unhealthy.raucb
+reboot: Restarting system
+== RAUC: BOOT_ORDER=[A B] BOOT_A_LEFT=3 BOOT_B_LEFT=3 ==
+== RAUC: booting slot A, 2 attempts left after this one ==
+Kernel command line: console=ttyAMA0,115200 earlycon=pl011,0x9000000 root=PARTLABEL=rootfs_a rootfstype=ext4 rootwait rw panic=5 rauc.slot=A 
+[FAILED] Failed to start ota-demo-fail.serv…that fails to start in this update.
+ota-health-check[161]: ota-health-check: failed units: ota-demo-fail.service
+ok   attempt 1/3 on slot A: health check found the failed unit
+[FAILED] Failed to start rauc-mark-good.ser…ot good once the system is healthy.
+ok   attempt 1/3: rauc-mark-good refused to commit slot A
+reboot: Restarting system
+ok   attempt 1/3: FailureAction=reboot
+== RAUC: BOOT_ORDER=[A B] BOOT_A_LEFT=2 BOOT_B_LEFT=3 ==
+== RAUC: booting slot A, 1 attempts left after this one ==
+Kernel command line: console=ttyAMA0,115200 earlycon=pl011,0x9000000 root=PARTLABEL=rootfs_a rootfstype=ext4 rootwait rw panic=5 rauc.slot=A 
+[FAILED] Failed to start ota-demo-fail.serv…that fails to start in this update.
+ota-health-check[159]: ota-health-check: failed units: ota-demo-fail.service
+ok   attempt 2/3 on slot A: health check found the failed unit
+[FAILED] Failed to start rauc-mark-good.ser
+ok   attempt 2/3: rauc-mark-good refused to commit slot A
+reboot: Restarting system
+ok   attempt 2/3: FailureAction=reboot
+== RAUC: BOOT_ORDER=[A B] BOOT_A_LEFT=1 BOOT_B_LEFT=3 ==
+== RAUC: booting slot A, 0 attempts left after this one ==
+Kernel command line: console=ttyAMA0,115200 earlycon=pl011,0x9000000 root=PARTLABEL=rootfs_a rootfstype=ext4 rootwait rw panic=5 rauc.slot=A 
+[FAILED] Failed to start ota-demo-fail.serv…that fails to start in this update.
+ota-health-check[151]: ota-health-check: failed units: ota-demo-fail.service
+ok   attempt 3/3 on slot A: health check found the failed unit
+[FAILED] Failed to start rauc-mark-good.ser…[0
+ok   attempt 3/3: rauc-mark-good refused to commit slot A
+reboot: Restarting system
+ok   attempt 3/3: FailureAction=reboot
+== RAUC: BOOT_ORDER=[A B] BOOT_A_LEFT=0 BOOT_B_LEFT=3 ==
+== RAUC: slot A has no attempts left, skipping it ==
+== RAUC: booting slot B, 2 attempts left after this one ==
+ok   U-Boot: slot A out of attempts
+Kernel command line: console=ttyAMA0,115200 earlycon=pl011,0x9000000 root=PARTLABEL=rootfs_b rootfstype=ext4 rootwait rw panic=5 rauc.slot=B 
+ota-health-check[155]: ota-health-check: healthy (slot B)
+ok   unhealthy rolled back: running v2.0.0
+ok   slot B: rauc-mark-good ran
+ok   slot B: committed (BOOT_B_LEFT reset to 3)
+PASS: A->B update committed; broken update rolled back automatically (also the unhealthy case)

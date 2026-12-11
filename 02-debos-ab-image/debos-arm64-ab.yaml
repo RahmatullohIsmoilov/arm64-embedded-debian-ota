@@ -2,6 +2,8 @@
 {{- $mirror := or .mirror "https://deb.debian.org/debian" -}}
 {{- $image := or .image "debian-arm64-ab.img" -}}
 {{- $rootpw := or .rootpw "root" -}}
+{{- $extra_overlay := or .extra_overlay "" -}}
+{{- $extra_enable := or .extra_enable "" -}}
 # Debian ARM64 A/B disk image for QEMU virt + the Stage 1 U-Boot.
 #
 #   GPT  p1 boot      128 MiB  vfat  boot.scr only (slot selection)
@@ -9,7 +11,9 @@
 #        p3 rootfs_b  1.5 GiB  ext4  empty, filled by the first RAUC update
 #        p4 data      512 MiB  ext4  persistent across updates, mounted /data
 #
-# Template variables (debos -t key:value): suite, mirror, image, rootpw.
+# Template variables (debos -t key:value): suite, mirror, image, rootpw, and
+# for later stages: extra_overlay (directory inside --artifactdir, applied
+# last, may override boot.scr in /uboot) and extra_enable (units to enable).
 # Inputs prepared by the Makefile in build/staging/:
 #   staging/rootfs/boot/Image                kernel from Stage 1
 #   staging/rootfs/etc/u-boot-initial-env    U-Boot's default env (for fw_setenv)
@@ -43,10 +47,17 @@ actions:
       - systemd-resolved
       # OTA: RAUC, mkimage & co, and fw_printenv/fw_setenv.
       # Since Debian 13, fw_* live in libubootenv-tool, not u-boot-tools.
+      # rauc = the binary; rauc-service = rauc.service + its D-Bus policy.
+      # Debian splits them; without the service `rauc install` fails with
+      # "Failed to contact rauc service".
       - rauc
+      - rauc-service
       - u-boot-tools
       - libubootenv-tool
       - mtd-utils
+      # mkfs/fsck/resize2fs for the ext4 slots: minbase leaves them out, so
+      # without it systemd can't fsck /data and RAUC can't grow a slot (resize=true).
+      - e2fsprogs
       # access + debugging
       - openssh-server
       - ca-certificates
@@ -69,6 +80,14 @@ actions:
     source: build/staging/uboot
     destination: /uboot
 
+{{- if $extra_overlay }}
+
+  - action: overlay
+    description: extra overlay from a later stage ({{ $extra_overlay }})
+    origin: artifacts
+    source: {{ $extra_overlay }}
+{{- end }}
+
   - action: run
     description: hostname, root password, services
     chroot: true
@@ -77,7 +96,7 @@ actions:
       echo debian-ab > /etc/hostname
       printf '127.0.0.1\tlocalhost\n127.0.1.1\tdebian-ab\n' > /etc/hosts
       echo "root:{{ $rootpw }}" | chpasswd
-      systemctl enable systemd-networkd systemd-resolved ssh
+      systemctl enable systemd-networkd systemd-resolved ssh {{ $extra_enable }}
       # No interactive locale/timezone/password prompts on a headless device.
       systemctl mask systemd-firstboot.service
       # The kernel is monolithic (CONFIG_MODULES=n): nothing to load, and

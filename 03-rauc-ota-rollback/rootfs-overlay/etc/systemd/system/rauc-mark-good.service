@@ -1,0 +1,24 @@
+[Unit]
+Description=RAUC: mark the booted slot good once the system is healthy
+Documentation=https://rauc.readthedocs.io/en/latest/integration.html#marking-a-slot-as-good
+# Runs only after the whole boot transaction reached multi-user.target.
+After=multi-user.target
+# Only on a RAUC-managed boot (boot.scr passes rauc.slot=A|B).
+ConditionKernelCommandLine=rauc.slot
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Healthy = multi-user.target active and no failed units.
+ExecStartPre=/usr/local/sbin/ota-health-check
+# Resets BOOT_<slot>_LEFT to 3 in the U-Boot env: the update is committed.
+ExecStart=/usr/bin/rauc status mark-good
+# Unhealthy boot: reboot. U-Boot already decremented this slot's counter, so
+# repeated failures exhaust it and U-Boot rolls back to the other slot.
+FailureAction=reboot
+# Also print the health verdict on the console (serial log), not only the journal.
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
