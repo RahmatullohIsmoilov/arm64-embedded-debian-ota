@@ -41,6 +41,10 @@ endif
 LINUX_OUT      := $(OUT)/linux-$(KCONFIG)
 
 UBOOT_BIN      := $(UBOOT_OUT)/u-boot.bin
+# U-Boot's compiled-in default environment as text. Linux installs it as
+# /etc/u-boot-initial-env so fw_setenv on a never-saved env starts from the
+# real defaults (incl. bootcmd) instead of writing an env with only its own vars.
+UBOOT_ENV      := $(UBOOT_OUT)/u-boot-initial-env
 KERNEL_IMAGE   := $(LINUX_OUT)/arch/arm64/boot/Image
 INITRAMFS      := $(OUT)/initramfs.cpio.gz
 BOOT_SCR       := $(OUT)/boot.scr
@@ -92,9 +96,12 @@ $(UBOOT_OUT)/.config: $(UBOOT_SRC)/Makefile $(CFG)/uboot-qemu-ota.fragment
 	$(MAKE) -C $(UBOOT_SRC) O=$(UBOOT_OUT) CROSS_COMPILE=$(CROSS_COMPILE) olddefconfig
 	$(SCRIPTS)/verify-config.sh $(CFG)/uboot-qemu-ota.fragment $@
 
-uboot: $(UBOOT_BIN)
+uboot: $(UBOOT_BIN) $(UBOOT_ENV)
 $(UBOOT_BIN): $(UBOOT_OUT)/.config
 	$(MAKE) -C $(UBOOT_SRC) O=$(UBOOT_OUT) CROSS_COMPILE=$(CROSS_COMPILE) -j$(JOBS)
+
+$(UBOOT_ENV): $(UBOOT_BIN)
+	$(MAKE) -C $(UBOOT_SRC) O=$(UBOOT_OUT) CROSS_COMPILE=$(CROSS_COMPILE) u-boot-initial-env
 
 # ---------------------------------------------------------------- Linux
 KMAKE := $(MAKE) -C $(LINUX_SRC) O=$(LINUX_OUT) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE)

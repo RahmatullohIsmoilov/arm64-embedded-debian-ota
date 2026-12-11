@@ -1,0 +1,183 @@
+#!/usr/bin/expect -f
+# Stage 2 acceptance test. Disk is attached with snapshot=on (image stays
+# pristine); the U-Boot env bank (flash1) is real, so env writes persist.
+#
+#   Phase 1: stop in U-Boot, setenv uboot_marker + saveenv, then `boot`:
+#            boot.scr picks slot A -> Debian/systemd -> login. Check mounts,
+#            systemd state, SSH, and the env in BOTH directions:
+#            fw_printenv must see uboot_marker (U-Boot -> Linux),
+#            fw_setenv writes linux_marker. Also: against a blank (never
+#            saved) env, fw_printenv falls back to /etc/u-boot-initial-env.
+#            Power off.
+#   Phase 2: cold boot, stop in U-Boot, printenv must show linux_marker
+#            (Linux -> U-Boot). Remove both markers.
+# Usage: QEMU_ARGS=... test-image.exp <logfile>     (make test sets QEMU_ARGS)
+#
+# NB: multi-branch `expect { }` blocks must span lines (one-line = one pattern).
+
+set logfile [expr {[llength $argv] ? [lindex $argv 0] : "test-image.log"}]
+set qemu_args [split [string trim [regsub -all {\s+} $env(QEMU_ARGS) " "]] " "]
+set token "[clock seconds]-[expr {int(rand()*100000)}]"
+set umarker "from-uboot-$token"
+set lmarker "from-linux-$token"
+set password "root"
+# generous: TCG emulation inside a small VM can take minutes to boot systemd
+set timeout 900
+log_file -noappend $logfile
+
+proc die {msg} {
+    send_user "\nFAIL: $msg\n"
+    exit 1
+}
+
+proc ok {msg} {
+    send_user "\nok   $msg\n"
+}
+
+proc start_qemu {} {
+    global qemu_args spawn_id
+    spawn qemu-system-aarch64 {*}$qemu_args -display none -serial stdio -monitor none
+}
+
+# Run a shell command in the guest; return its output (between echo and prompt).
+proc sh {c} {
+    # The guest has `stty -echo`, so the buffer holds only output + prompt.
+    send "$c\r"
+    expect {
+        -re "^(.*)T2# $" { return [string trim [string map {"\r" ""} $expect_out(1,string)]] }
+        timeout { die "guest command hung: $c" }
+        eof     { die "QEMU exited during: $c" }
+    }
+}
+
+proc check {desc cmd pattern} {
+    set out [sh $cmd]
+    if {[regexp -- $pattern $out]} {
+        ok "$desc"
+    } else {
+        die "$desc\n  command: $cmd\n  output:  $out\n  wanted:  /$pattern/"
+    }
+    return $out
+}
+
+# ---------------------------------------------------------------- Phase 1
+send_user "\n### Phase 1: U-Boot writes a marker, then boots slot A into Debian\n"
+start_qemu
+expect {
+    "Hit any key to stop autoboot" { send "\r" }
+    timeout { die "no autoboot prompt" }
+}
+expect -re {=> $}
+send "setenv uboot_marker $umarker; saveenv\r"
+expect {
+    -re {Writing to Flash\.\.\. done.*OK} {}
+    timeout { die "U-Boot saveenv failed" }
+}
+expect -re {=> $}
+send "boot\r"
+expect {
+    -re {stage2 boot.scr: BOOT_ORDER=\[([^\]]*)\] -> slot A} { ok "boot.scr selected slot A" }
+    -re {stage2 boot.scr[^\r\n]*\r\n} { die "boot.scr did not pick slot A: $expect_out(0,string)" }
+    timeout { die "stage2 boot.scr never ran (no boot partition / wrong disk?)" }
+}
+expect {
+    "Run /init" { die "kernel fell back to an initramfs, not the rootfs" }
+    -re {systemd\[1\]: [^\r\n]*systemd 2[0-9][0-9]} { ok "systemd is PID 1" }
+    "Kernel panic" { die "kernel panic" }
+    timeout { die "systemd never started" }
+}
+expect {
+    "debian-ab login:" { send "root\r" }
+    timeout { die "no login prompt on ttyAMA0" }
+}
+expect {
+    "Password:" { send "$password\r" }
+    timeout { die "no password prompt" }
+}
+expect {
+    -re {root@debian-ab:[^#]*# $} {}
+    "Login incorrect" { die "root login rejected" }
+    timeout { die "no shell after login" }
+}
+# Fixed prompt, no colours/terminal noise, so output parsing is reliable.
+send "export PS1='T2# ' TERM=dumb; stty -echo; export SYSTEMD_PAGER= SYSTEMD_COLORS=0\r"
+expect -re {T2# $}
+
+check "kernel cmdline: root=PARTLABEL=rootfs_a, rauc.slot=A" \
+      "cat /proc/cmdline" {root=PARTLABEL=rootfs_a .*rauc\.slot=A}
+check "/ is mounted from vda2 (rootfs_a)"   "findmnt -no SOURCE /"     {^/dev/vda2$}
+check "/data is mounted from vda4 (data)"   "findmnt -no SOURCE /data" {^/dev/vda4$}
+check "GPT labels: boot rootfs_a rootfs_b data" \
+      "lsblk -rno PARTLABEL /dev/vda | tr '\\n' ' '" {boot rootfs_a rootfs_b data}
+set state [sh "systemctl is-system-running --wait"]
+if {$state ne "running"} {
+    send_user "\n--- failed units:\n[sh {systemctl --failed --no-legend}]\n"
+    die "system state is '$state', expected 'running'"
+}
+ok "systemctl is-system-running: running"
+check "RAUC installed" "rauc --version" {^rauc [0-9]}
+check "/proc/mtd shows the 128 MiB flash" "cat /proc/mtd" {mtd0: 08000000 00040000}
+check "/etc/u-boot-initial-env holds U-Boot's defaults" \
+      "grep ^bootcmd= /etc/u-boot-initial-env" {^bootcmd=.*boot\.scr}
+check "blank env falls back to U-Boot's defaults (new-device case)" \
+      "head -c 262144 /dev/zero | tr '\\000' '\\377' > /tmp/blank.env; echo '/tmp/blank.env 0x0 0x40000' > /tmp/blank.conf; fw_printenv -c /tmp/blank.conf bootcmd 2>/dev/null" \
+      {^bootcmd=.*boot\.scr}
+check "fw_printenv reads the env from flash (bootcmd)" \
+      "fw_printenv bootcmd" {^bootcmd=.*boot\.scr}
+check "U-Boot -> Linux: fw_printenv sees uboot_marker" \
+      "fw_printenv uboot_marker" "^uboot_marker=$umarker\$"
+check "Linux -> flash: fw_setenv writes linux_marker" \
+      "fw_setenv linux_marker $lmarker && fw_printenv linux_marker" "^linux_marker=$lmarker\$"
+check "fw_setenv kept U-Boot's variables (bootcmd still there)" \
+      "fw_printenv bootcmd" {^bootcmd=.*boot\.scr}
+
+# SSH from the host through QEMU's port forward (2222 -> 22).
+set guest $spawn_id
+spawn ssh -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+    root@127.0.0.1 "uname -nrm; cat /etc/debian_version"
+expect {
+    -nocase "password:" { send "$password\r" }
+    timeout { die "no SSH password prompt" }
+}
+expect {
+    -re {debian-ab [^\r\n]+ aarch64\r?\n([0-9.]+)} { ok "SSH login works (Debian $expect_out(1,string))" }
+    timeout { die "SSH command produced no output" }
+}
+expect eof
+wait
+set spawn_id $guest
+
+send "poweroff\r"
+expect {
+    eof {}
+    timeout { die "guest did not power off" }
+}
+wait
+
+# ---------------------------------------------------------------- Phase 2
+send_user "\n### Phase 2: cold boot, U-Boot must see what Linux wrote\n"
+start_qemu
+expect {
+    "Hit any key to stop autoboot" { send "\r" }
+    timeout { die "no autoboot prompt" }
+}
+expect -re {=> $}
+send "printenv linux_marker\r"
+expect {
+    -re "linux_marker=$lmarker\[\r\n\]" { ok "Linux -> U-Boot: U-Boot reads linux_marker after a cold restart" }
+    timeout { die "marker written from Linux not visible in U-Boot" }
+}
+expect -re {=> $}
+send "env delete linux_marker uboot_marker; saveenv\r"
+expect {
+    -re {Writing to Flash\.\.\. done.*OK} {}
+    timeout { die "cleanup saveenv failed" }
+}
+expect -re {=> $}
+send "poweroff\r"
+expect eof
+wait
+
+send_user "\nPASS: Debian boots from slot A; Linux <-> U-Boot env round trip works\n"
+exit 0

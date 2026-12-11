@@ -1,0 +1,136 @@
+{{- $suite := or .suite "trixie" -}}
+{{- $mirror := or .mirror "https://deb.debian.org/debian" -}}
+{{- $image := or .image "debian-arm64-ab.img" -}}
+{{- $rootpw := or .rootpw "root" -}}
+# Debian ARM64 A/B disk image for QEMU virt + the Stage 1 U-Boot.
+#
+#   GPT  p1 boot      128 MiB  vfat  boot.scr only (slot selection)
+#        p2 rootfs_a  1.5 GiB  ext4  Debian + /boot/Image   <- populated
+#        p3 rootfs_b  1.5 GiB  ext4  empty, filled by the first RAUC update
+#        p4 data      512 MiB  ext4  persistent across updates, mounted /data
+#
+# Template variables (debos -t key:value): suite, mirror, image, rootpw.
+# Inputs prepared by the Makefile in build/staging/:
+#   staging/rootfs/boot/Image                kernel from Stage 1
+#   staging/rootfs/etc/u-boot-initial-env    U-Boot's default env (for fw_setenv)
+#   staging/uboot/boot.scr      compiled boot.cmd
+
+architecture: arm64
+
+actions:
+  - action: debootstrap
+    description: Debian {{ $suite }} minbase
+    suite: {{ $suite }}
+    components: [ main ]
+    mirror: {{ $mirror }}
+    variant: minbase
+    # Verify every downloaded package against Debian's signing keys. Pointing
+    # at the file explicitly makes a host without debian-archive-keyring fail
+    # loudly instead of debootstrap silently skipping signature checks.
+    check-gpg: true
+    keyring-file: /usr/share/keyrings/debian-archive-keyring.gpg
+
+  - action: apt
+    description: OTA stack, init system, console and SSH tools
+    recommends: false
+    packages:
+      # init + IPC (RAUC talks D-Bus). udev is a separate package that
+      # minbase does not pull in; without it systemd never sees any device
+      # (no /dev/ttyAMA0 getty, no /dev/disk/by-partlabel mounts).
+      - systemd-sysv
+      - udev
+      - dbus
+      - systemd-resolved
+      # OTA: RAUC, mkimage & co, and fw_printenv/fw_setenv.
+      # Since Debian 13, fw_* live in libubootenv-tool, not u-boot-tools.
+      - rauc
+      - u-boot-tools
+      - libubootenv-tool
+      - mtd-utils
+      # access + debugging
+      - openssh-server
+      - ca-certificates
+      - iproute2
+      - iputils-ping
+      - procps
+      - less
+      - nano
+
+  - action: overlay
+    description: fw_env.config, networkd, SSH dev settings
+    source: overlays/rootfs
+
+  - action: overlay
+    description: Stage 1 kernel (/boot/Image) and U-Boot default env
+    source: build/staging/rootfs
+
+  - action: overlay
+    description: boot.scr into the directory that becomes the boot partition
+    source: build/staging/uboot
+    destination: /uboot
+
+  - action: run
+    description: hostname, root password, services
+    chroot: true
+    command: |
+      set -e
+      echo debian-ab > /etc/hostname
+      printf '127.0.0.1\tlocalhost\n127.0.1.1\tdebian-ab\n' > /etc/hosts
+      echo "root:{{ $rootpw }}" | chpasswd
+      systemctl enable systemd-networkd systemd-resolved ssh
+      # No interactive locale/timezone/password prompts on a headless device.
+      systemctl mask systemd-firstboot.service
+      # The kernel is monolithic (CONFIG_MODULES=n): nothing to load, and
+      # systemd-modules-load would fail on "kmod context: not supported".
+      systemctl mask systemd-modules-load.service
+      # Unique machine-id generated on the device's first boot, not baked in.
+      truncate -s 0 /etc/machine-id
+      rm -f /var/lib/dbus/machine-id
+      # Host keys must be unique per device: regenerate on first boot.
+      rm -f /etc/ssh/ssh_host_*
+      # Debian's ssh.service runs `sshd -t` first, which fails without keys:
+      # reset the ExecStartPre list so keys are generated before the check.
+      mkdir -p /etc/systemd/system/ssh.service.d
+      printf '[Service]\nExecStartPre=\nExecStartPre=/usr/bin/ssh-keygen -A\nExecStartPre=/usr/sbin/sshd -t\n' \
+        > /etc/systemd/system/ssh.service.d/10-hostkeys.conf
+      apt-get clean
+      rm -rf /var/lib/apt/lists/*
+
+  - action: image-partition
+    imagename: {{ $image }}
+    imagesize: 3714MiB
+    partitiontype: gpt
+    mountpoints:
+      - mountpoint: /
+        partition: rootfs_a
+      - mountpoint: /uboot
+        partition: boot
+      - mountpoint: /data
+        partition: data
+    partitions:
+      - name: boot
+        fs: vfat
+        start: 1MiB
+        end: 129MiB
+      - name: rootfs_a
+        fs: ext4
+        start: 129MiB
+        end: 1665MiB
+      - name: rootfs_b
+        fs: ext4
+        start: 1665MiB
+        end: 3201MiB
+      - name: data
+        fs: ext4
+        start: 3201MiB
+        end: 3713MiB
+
+  - action: filesystem-deploy
+    description: copy rootfs into the partitions by mountpoint
+    setup-kernel-cmdline: false
+
+  # filesystem-deploy writes /etc/fstab with UUIDs of rootfs_a, which would be
+  # wrong when booting slot B. Replace it with slot-independent PARTLABELs.
+  - action: overlay
+    description: slot-independent fstab
+    source: overlays/post-deploy

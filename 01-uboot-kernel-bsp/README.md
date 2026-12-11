@@ -40,7 +40,7 @@ so switching back and forth never rebuilds the other.
 
 | Target | Output |
 |---|---|
-| `make uboot` | `out/u-boot/u-boot.bin` (config checked against the fragment) |
+| `make uboot` | `out/u-boot/u-boot.bin` (config checked against the fragment) and `out/u-boot/u-boot-initial-env` (default env as text, installed into Linux by Stage 2) |
 | `make kernel` | `out/linux-<KCONFIG>/arch/arm64/boot/Image` (config checked against the fragments) |
 | `make initramfs` | `out/initramfs.cpio.gz`: static `/init`, no busybox |
 | `make bootscr` | `out/boot.scr` from `boot.cmd` |

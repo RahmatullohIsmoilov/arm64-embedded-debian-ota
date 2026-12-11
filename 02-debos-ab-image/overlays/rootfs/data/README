@@ -1,0 +1,3 @@
+This is the persistent data partition (PARTLABEL=data).
+It is mounted at /data from both rootfs_a and rootfs_b, and OTA updates never
+touch it: keep device state, logs and configuration that must survive updates here.
