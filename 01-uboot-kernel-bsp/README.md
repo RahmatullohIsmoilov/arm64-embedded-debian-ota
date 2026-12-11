@@ -141,6 +141,9 @@ on top, and both pass the same tests.
 | Build time, 2 cores (`make kernel JOBS=2`) | **6 min 42 s** | 32 min |
 | `Image` size | **9.6 MiB** | 50.2 MiB |
 | Kernel start → `/init` (QEMU TCG) | **0.49 s** | 1.11 s |
+| Build time, VirtualBox VM (2 vCPU, 4 GB RAM) | **9 min 56 s** | ~60 min |
+| Kernel start → `/init`, VirtualBox VM | **0.77 s** | 2.17 s |
+| `make test`, VirtualBox VM | **5 min 6 s** | 15+ min |
 | Use it for | development, CI | reference build; proves the OTA options work on a stock config |
 
 ### `linux-qemu-virt-minimal.fragment`: the board
