@@ -34,6 +34,59 @@ proc ok {msg} {
     send_user "\nok   $msg\n"
 }
 
+# Log in as root. Robust against a slow, noisy console: under heavy emulation the
+# kernel can print warnings (e.g. RCU stalls) into the dialogue, and login(1)
+# gives up after 60 s ("login: timed out after 60 seconds"). Every fresh
+# "login:" prompt simply restarts the dialogue, up to 5 times.
+# Stop U-Boot's autoboot reliably. A single key sent when "Hit any key" appears
+# can arrive after the 2 s countdown on a starved VM; instead, press Enter from
+# the U-Boot banner on until the prompt appears (keys typed early wait in the
+# UART buffer, and U-Boot checks it when the countdown starts). The extra
+# Enters leave several "=> " prompts behind, so resync on a unique marker.
+proc stop_autoboot {} {
+    expect {
+        "U-Boot 20" {}
+        timeout { die "no U-Boot banner" }
+        eof     { die "QEMU exited before U-Boot started" }
+    }
+    set timeout 1
+    set presses 0
+    expect {
+        -re {=> $} {}
+        "Starting kernel" { die "autoboot was not interrupted" }
+        timeout {
+            if {[incr presses] > 120} { die "no U-Boot prompt after 2 minutes" }
+            send "\r"
+            exp_continue
+        }
+        eof { die "QEMU exited while stopping autoboot" }
+    }
+    set timeout 60
+    set sync "sync[clock clicks]"
+    send "echo $sync\r"
+    expect {
+        -re "\n$sync\r*\n=> $" {}
+        timeout { die "U-Boot prompt did not resync" }
+    }
+}
+
+proc root_login {} {
+    global password
+    set tries 0
+    expect {
+        "debian-ab login:" {
+            if {[incr tries] > 5} { die "could not log in after 5 attempts" }
+            send "root\r"
+            exp_continue
+        }
+        "Password:"         { send "$password\r"; exp_continue }
+        -re {root@debian-ab:[^#]*# $} {}
+        "Kernel panic"      { die "unexpected kernel panic" }
+        timeout             { die "no login prompt / shell" }
+        eof                 { die "QEMU exited during login" }
+    }
+}
+
 proc start_qemu {} {
     global qemu_args spawn_id
     spawn qemu-system-aarch64 {*}$qemu_args -display none -serial stdio -monitor none
@@ -63,11 +116,7 @@ proc check {desc cmd pattern} {
 # ---------------------------------------------------------------- Phase 1
 send_user "\n### Phase 1: U-Boot writes a marker, then boots slot A into Debian\n"
 start_qemu
-expect {
-    "Hit any key to stop autoboot" { send "\r" }
-    timeout { die "no autoboot prompt" }
-}
-expect -re {=> $}
+stop_autoboot
 send "setenv uboot_marker $umarker; saveenv\r"
 expect {
     -re {Writing to Flash\.\.\. done.*OK} {}
@@ -86,19 +135,7 @@ expect {
     "Kernel panic" { die "kernel panic" }
     timeout { die "systemd never started" }
 }
-expect {
-    "debian-ab login:" { send "root\r" }
-    timeout { die "no login prompt on ttyAMA0" }
-}
-expect {
-    "Password:" { send "$password\r" }
-    timeout { die "no password prompt" }
-}
-expect {
-    -re {root@debian-ab:[^#]*# $} {}
-    "Login incorrect" { die "root login rejected" }
-    timeout { die "no shell after login" }
-}
+root_login
 # Fixed prompt, no colours/terminal noise, so output parsing is reliable.
 send "dmesg -n 1; export PS1='T2# ' TERM=dumb; stty -echo; export SYSTEMD_PAGER= SYSTEMD_COLORS=0\r"
 # The echoed command contains "T2# " too and may arrive in chunks; only the
@@ -160,11 +197,7 @@ wait
 # ---------------------------------------------------------------- Phase 2
 send_user "\n### Phase 2: cold boot, U-Boot must see what Linux wrote\n"
 start_qemu
-expect {
-    "Hit any key to stop autoboot" { send "\r" }
-    timeout { die "no autoboot prompt" }
-}
-expect -re {=> $}
+stop_autoboot
 send "printenv linux_marker\r"
 expect {
     -re "linux_marker=$lmarker\[\r\n\]" { ok "Linux -> U-Boot: U-Boot reads linux_marker after a cold restart" }

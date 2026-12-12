@@ -37,9 +37,11 @@ jobs:
       - name: Install lint tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y shellcheck expect u-boot-tools debos
+          # debian-archive-keyring: the recipe pins debootstrap to this file, so
+          # even the dry run fails without it (by design: no unverified builds).
+          sudo apt-get install -y shellcheck expect u-boot-tools debos debian-archive-keyring
       - name: Lint (scripts, boot.cmd, debos dry-run, Kconfig fragments)
-        run: make -C 04-ci-qemu-validation lint
+        run: make lint
 
   build-and-test:
     needs: lint
@@ -55,28 +57,23 @@ jobs:
           key: src-${{ hashFiles('01-uboot-kernel-bsp/Makefile') }}
 
       - name: Install host dependencies (toolchain, QEMU, debos, RAUC)
-        run: |
-          make -C 01-uboot-kernel-bsp deps
-          make -C 03-rauc-ota-rollback deps
+        run: make deps
 
       - name: "Stage 1: build U-Boot + kernel, boot chain + env tests"
-        run: |
-          make -C 01-uboot-kernel-bsp all JOBS=$(nproc)
-          make -C 01-uboot-kernel-bsp test
+        run: make test-stage1 JOBS=$(nproc)
 
       - name: "Stage 2: debos A/B image, fw_env round-trip test"
-        run: make -C 02-debos-ab-image test
+        run: make test-stage2
 
-      - name: "Stage 3: OTA image, signing keys, bundles"
-        # Throwaway keys generated per run. A real pipeline signs release
-        # bundles in a protected job with the key from a secret/HSM.
-        run: make -C 03-rauc-ota-rollback keys all
+      # Same order as the top-level `make test`: the quick boot smoke test of
+      # the Stage 3 image runs before the long OTA test. Signing keys are
+      # throwaway per run; a real pipeline signs releases in a protected job
+      # with the key from a secret/HSM.
+      - name: "Smoke: build OTA image, headless boot, login within ${{ env.SMOKE_TIMEOUT }} s"
+        run: make smoke SMOKE_TIMEOUT=$SMOKE_TIMEOUT
 
-      - name: "Smoke: headless boot, login prompt within ${{ env.SMOKE_TIMEOUT }} s"
-        run: make -C 04-ci-qemu-validation smoke SMOKE_TIMEOUT=$SMOKE_TIMEOUT
-
-      - name: "Stage 3: A->B update, broken + unhealthy updates roll back"
-        run: make -C 03-rauc-ota-rollback test-all
+      - name: "Stage 3: bundles, A->B update, broken + unhealthy updates roll back"
+        run: make test-stage3
 
       - name: Publish results to the run summary
         if: always()

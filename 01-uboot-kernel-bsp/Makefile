@@ -190,10 +190,16 @@ run: all
 test: test-boot test-env
 
 test-boot: all
+	@# Start from an erased env: a previous run that failed mid-way can leave
+	@# upgrade_available=1, and the bootcount then exceeds bootlimit -> altbootcmd.
+	$(MAKE) --no-print-directory reset-env
 	mkdir -p logs
 	$(SCRIPTS)/test-boot.sh logs/boot-serial-$(KCONFIG).log
 
 test-env: all
+	@# Start from an erased env: a previous run that failed mid-way can leave
+	@# upgrade_available=1, and the bootcount then exceeds bootlimit -> altbootcmd.
+	$(MAKE) --no-print-directory reset-env
 	mkdir -p logs
 	$(SCRIPTS)/test-env.exp logs/env-persistence.log
 

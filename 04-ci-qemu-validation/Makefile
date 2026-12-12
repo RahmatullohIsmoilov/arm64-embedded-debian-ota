@@ -29,7 +29,7 @@ FRAGMENTS     := $(wildcard $(ROOT)/0*/configs/*.fragment)
 
 .PHONY: lint smoke deps clean
 deps:
-	sudo apt-get install -y shellcheck expect u-boot-tools debos qemu-system-arm
+	sudo apt-get install -y shellcheck expect u-boot-tools debos debian-archive-keyring qemu-system-arm
 
 lint:
 	@echo "== shell scripts: bash -n + shellcheck"
@@ -45,10 +45,14 @@ lint:
 	mkimage -A arm64 -O linux -T script -C none -d $(STAGE2)/boot.cmd $(BUILD)/stage2.scr >/dev/null
 	mkimage -A arm64 -O linux -T script -C none -d $(STAGE3)/boot.cmd $(BUILD)/stage3.scr >/dev/null
 	@echo "== debos recipe: dry run, plain (Stage 2) and with the Stage 3 overlay hook"
-	cd $(STAGE2) && debos --dry-run --disable-fakemachine debos-arm64-ab.yaml 2>&1 | tail -1 | grep -q 'Recipe done'
+	@# On failure, show debos' own error (e.g. a missing keyring) instead of just "Error 1".
+	cd $(STAGE2) && debos --dry-run --disable-fakemachine debos-arm64-ab.yaml \
+	    > $(BUILD)/dryrun-stage2.log 2>&1 && tail -1 $(BUILD)/dryrun-stage2.log | grep -q 'Recipe done' \
+	    || { cat $(BUILD)/dryrun-stage2.log; exit 1; }
 	cd $(STAGE2) && debos --dry-run --disable-fakemachine \
-	    -t extra_overlay:overlay -t extra_enable:rauc-mark-good.service debos-arm64-ab.yaml 2>&1 \
-	    | tail -1 | grep -q 'Recipe done'
+	    -t extra_overlay:overlay -t extra_enable:rauc-mark-good.service debos-arm64-ab.yaml \
+	    > $(BUILD)/dryrun-stage3.log 2>&1 && tail -1 $(BUILD)/dryrun-stage3.log | grep -q 'Recipe done' \
+	    || { cat $(BUILD)/dryrun-stage3.log; exit 1; }
 	rm -rf $(STAGE2)/.debos-*
 	@echo "LINT OK"
 

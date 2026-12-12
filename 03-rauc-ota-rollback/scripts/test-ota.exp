@@ -72,22 +72,29 @@ proc expect_slot {} {
     }
 }
 
-proc login {} {
+# Log in as root. Robust against a slow, noisy console: under heavy emulation the
+# kernel can print warnings (e.g. RCU stalls) into the dialogue, and login(1)
+# gives up after 60 s ("login: timed out after 60 seconds"). Every fresh
+# "login:" prompt simply restarts the dialogue, up to 5 times.
+proc root_login {} {
     global password
+    set tries 0
     expect {
-        "debian-ab login:" { send "root\r" }
-        "Kernel panic"     { die "unexpected kernel panic" }
-        timeout { die "no login prompt" }
-    }
-    expect {
-        "Password:" { send "$password\r" }
-        timeout { die "no password prompt" }
-    }
-    expect {
+        "debian-ab login:" {
+            if {[incr tries] > 5} { die "could not log in after 5 attempts" }
+            send "root\r"
+            exp_continue
+        }
+        "Password:"         { send "$password\r"; exp_continue }
         -re {root@debian-ab:[^#]*# $} {}
-        "Login incorrect" { die "login rejected" }
-        timeout { die "no shell" }
+        "Kernel panic"      { die "unexpected kernel panic" }
+        timeout             { die "no login prompt / shell" }
+        eof                 { die "QEMU exited during login" }
     }
+}
+
+proc login {} {
+    root_login
     send "dmesg -n 1; export PS1='T3# ' TERM=dumb SYSTEMD_PAGER= SYSTEMD_COLORS=0; stty -echo\r"
     # The echoed command contains "T3# " too and may arrive in chunks; only the
     # real prompt follows a newline (plus bash's bracketed-paste escape code).

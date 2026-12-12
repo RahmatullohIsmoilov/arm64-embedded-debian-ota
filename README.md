@@ -95,30 +95,32 @@ filesystem together, and a rollback restores both.
 | [`03-rauc-ota-rollback/`](03-rauc-ota-rollback/) | RAUC config, boot-counter script, keys, bundles, OTA test | [README](03-rauc-ota-rollback/README.md) |
 | [`04-ci-qemu-validation/`](04-ci-qemu-validation/) | lint checks, 90 s headless boot smoke test | [Makefile](04-ci-qemu-validation/Makefile) |
 | [`.github/workflows/`](.github/workflows/ci-qemu-test.yml) | CI: build everything, run all tests, publish the rollback log | |
+| [`Makefile`](Makefile) | `make test-stage1` … `test-stage4`, or `make test` for all | |
 
 ## Reproduce it
 
 Requirements: Ubuntu 24.04 x86_64 (a VM is fine), 4 GB RAM plus swap,
-about 25 GB free disk, `sudo`. No ARM hardware needed. These are the same
-commands the CI workflow runs on a fresh clone:
+about 25 GB free disk, `sudo`. No ARM hardware needed. The CI workflow runs these same
+targets on a fresh clone:
 
 ```bash
 git clone https://github.com/RahmatullohIsmoilov/arm64-embedded-debian-ota.git
 cd arm64-embedded-debian-ota
+make deps          # cross toolchain, QEMU, debos, ARM64 emulation, RAUC, shellcheck
 
-make -C 01-uboot-kernel-bsp deps             # cross toolchain, QEMU, mkimage, expect
-make -C 03-rauc-ota-rollback deps            # + debos, ARM64 emulation, RAUC (host side)
-make -C 04-ci-qemu-validation deps           # + shellcheck for the lint step
-
-make -C 01-uboot-kernel-bsp all test         # U-Boot + kernel; boot chain + env tests
-make -C 02-debos-ab-image test               # Debian A/B image; env round trip
-make -C 03-rauc-ota-rollback keys all        # dev keys, OTA image, 3 signed bundles
-make -C 04-ci-qemu-validation smoke          # headless boot, login within 90 s
-make -C 03-rauc-ota-rollback test-all        # update A->B, two failing updates roll back
-make -C 04-ci-qemu-validation lint           # static checks
+make test          # everything, in order: lint, stage 1, stage 2, smoke, stage 3
 ```
 
-In a small VM, use a longer boot deadline: `make -C 04-ci-qemu-validation smoke SMOKE_TIMEOUT=300`.
+Or one stage at a time (each builds whatever it needs from earlier stages):
+
+| Command | Tests | Time (2-core host) |
+|---|---|---|
+| `make test-stage1` | U-Boot + kernel: boot chain to userspace; env persistence and bootcount across cold restarts | ~10 min incl. build |
+| `make test-stage2` | Debian A/B image: slot A boot, mounts, systemd state, SSH, U-Boot ↔ Linux env | ~12 min incl. image build |
+| `make test-stage3` | RAUC: update A→B, broken update and unhealthy update both roll back | ~22 min incl. image build |
+| `make test-stage4` | lint (scripts, boot scripts, debos dry-run, Kconfig) + boot to login within 90 s | ~2 min once the image exists |
+
+In a small VM, give the boot smoke test more time: `make test SMOKE_TIMEOUT=300`.
 To explore by hand: `make -C 03-rauc-ota-rollback run` (log in as `root` / `root`), then
 `mount /dev/disk/by-label/updates /mnt && rauc install /mnt/update-v2.raucb && reboot`.
 

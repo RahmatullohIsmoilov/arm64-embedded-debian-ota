@@ -67,8 +67,10 @@ $(PKI)/ca.cert.pem $(PKI)/signing.cert.pem $(PKI)/signing.key.pem:
 
 # ------------------------------------------------------------ overlay
 # Files layered onto the Stage 2 rootfs (debos overlay, origin: artifacts).
+# Deliberately not depending on this Makefile: editing a test recipe must not
+# force a 15-minute image rebuild. After changing BASE_VERSION, run `make clean`.
 overlay: $(OVERLAY_STAMP)
-$(OVERLAY_STAMP): $(OVERLAY_SRC) $(TOP)/boot.cmd $(PKI)/ca.cert.pem $(TOP)/Makefile
+$(OVERLAY_STAMP): $(OVERLAY_SRC) $(TOP)/boot.cmd $(PKI)/ca.cert.pem
 	rm -rf $(OVERLAY) && mkdir -p $(OVERLAY)
 	cp -a $(TOP)/rootfs-overlay/. $(OVERLAY)/
 	install -m 644 $(PKI)/ca.cert.pem $(OVERLAY)/etc/rauc/ca.cert.pem

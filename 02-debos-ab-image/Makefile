@@ -141,6 +141,8 @@ ssh:
 	ssh -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1
 
 test: $(IMAGE) $(FLASH1) $(UBOOT_FLASH0)
+	@# Start from an erased env (markers from a failed run must not leak in).
+	$(MAKE) --no-print-directory reset-env
 	mkdir -p logs
 	@# Strip systemd's cursor-position query (ESC[6n) so your terminal doesn't answer
 	@# it after QEMU exits (the stray ';1R;80R' input + bash syntax error).

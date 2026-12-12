@@ -40,13 +40,36 @@ proc wait_prompt {what} {
     }
 }
 
+# Stop U-Boot's autoboot reliably. A single key sent when "Hit any key" appears
+# can arrive after the 2 s countdown on a starved VM; instead, press Enter from
+# the U-Boot banner on until the prompt appears (keys typed early wait in the
+# UART buffer, and U-Boot checks it when the countdown starts). The extra
+# Enters leave several "=> " prompts behind, so resync on a unique marker.
 proc stop_autoboot {} {
     expect {
-        "Hit any key to stop autoboot" { send "\r" }
-        timeout { die "no autoboot countdown" }
-        eof     { die "QEMU exited before autoboot" }
+        "U-Boot 20" {}
+        timeout { die "no U-Boot banner" }
+        eof     { die "QEMU exited before U-Boot started" }
     }
-    wait_prompt "after stopping autoboot"
+    set timeout 1
+    set presses 0
+    expect {
+        -re {=> $} {}
+        "Starting kernel" { die "autoboot was not interrupted" }
+        timeout {
+            if {[incr presses] > 120} { die "no U-Boot prompt after 2 minutes" }
+            send "\r"
+            exp_continue
+        }
+        eof { die "QEMU exited while stopping autoboot" }
+    }
+    set timeout 60
+    set sync "sync[clock clicks]"
+    send "echo $sync\r"
+    expect {
+        -re "\n$sync\r*\n=> $" {}
+        timeout { die "U-Boot prompt did not resync" }
+    }
 }
 
 proc cmd {c} {

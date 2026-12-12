@@ -6,7 +6,8 @@ DRAM:  1 GiB
 using memory 0x7e44d000-0x7f48d000 for malloc()
 Core:  51 devices, 14 uclasses, devicetree: board
 Flash: 128 MiB
-Loading Environment from Flash...Loading Environment from Flash... OK
+Loading Environment from Flash...*** Warning - bad CRC, using default environment
+
 In:    serial,usbkbd
 Out:   serial,vidconsole
 Err:   serial,vidconsole
@@ -14,11 +15,11 @@ No USB controllers found
 Net:   eth0: virtio-net#30
 [?25h
 [2KHit any key to stop autoboot: 2[2KHit any key to stop autoboot: 1[2KHit any key to stop autoboot: 0
-1041 bytes read in 10 ms (101.6 KiB/s)
+1041 bytes read in 19 ms (52.7 KiB/s)
 ## Executing script at 40200000
-== stage1 boot.scr: bootcount=1 bootlimit=3 upgrade_available=0 ==
-294626 bytes read in 8 ms (35.1 MiB/s)
-9506824 bytes read in 406 ms (22.3 MiB/s)
+== stage1 boot.scr: bootcount=1 bootlimit=3 upgrade_available= ==
+294626 bytes read in 17 ms (16.5 MiB/s)
+9506824 bytes read in 124 ms (73.1 MiB/s)
 ## Flattened Device Tree blob at 7e34cd80
    Booting using the fdt blob at 0x7e34cd80
 Working FDT set to 7e34cd80
@@ -77,97 +78,97 @@ Starting kernel ...
 [    0.000000] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
 [    0.000000] arch_timer: cp15 timer running at 62.50MHz (virt).
 [    0.000000] clocksource: arch_sys_counter: mask: 0x1ffffffffffffff max_cycles: 0x1cd42e208c, max_idle_ns: 881590405314 ns
-[    0.000130] sched_clock: 57 bits at 63MHz, resolution 16ns, wraps every 4398046511096ns
-[    0.008338] Console: colour dummy device 80x25
-[    0.010475] Calibrating delay loop (skipped), value calculated using timer frequency.. 125.00 BogoMIPS (lpj=250000)
-[    0.013745] pid_max: default: 32768 minimum: 301
-[    0.029795] Mount-cache hash table entries: 2048 (order: 2, 16384 bytes, linear)
-[    0.030670] Mountpoint-cache hash table entries: 2048 (order: 2, 16384 bytes, linear)
-[    0.066892] rcu: Hierarchical SRCU implementation.
-[    0.067337] rcu: 	Max phase no-delay instances is 1000.
-[    0.068711] Timer migration: 1 hierarchy levels; 8 children per group; 1 crossnode level
-[    0.072254] smp: Bringing up secondary CPUs ...
-[    0.075091] Detected PIPT I-cache on CPU1
-[    0.076308] CPU1: Booted secondary processor 0x0000000001 [0x411fd070]
-[    0.081081] smp: Brought up 1 node, 2 CPUs
-[    0.081390] SMP: Total of 2 processors activated.
-[    0.081616] CPU: All CPU(s) started at EL1
-[    0.082370] CPU features: detected: 32-bit EL0 Support
-[    0.083454] CPU features: detected: CRC32 instructions
-[    0.095374] alternatives: applying system-wide alternatives
-[    0.153070] Memory: 1012580K/1048576K available (6016K kernel code, 772K rwdata, 1272K rodata, 1088K init, 411K bss, 31360K reserved, 0K cma-reserved)
-[    0.168720] devtmpfs: initialized
-[    0.207956] posixtimers hash table entries: 1024 (order: 2, 16384 bytes, linear)
-[    0.208690] futex hash table entries: 512 (32768 bytes on 1 NUMA nodes, total 32 KiB, linear).
-[    0.212871] NET: Registered PF_NETLINK/PF_ROUTE protocol family
-[    0.221051] DMA: preallocated 128 KiB GFP_KERNEL pool for atomic allocations
-[    0.222753] DMA: preallocated 128 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
-[    0.223553] DMA: preallocated 128 KiB GFP_KERNEL|GFP_DMA32 pool for atomic allocations
-[    0.228198] ASID allocator initialised with 65536 entries
-[    0.228945] Serial: AMBA PL011 UART driver
-[    0.253243] 9000000.pl011: ttyAMA0 at MMIO 0x9000000 (irq = 13, base_baud = 0) is a PL011 rev1
-[    0.255390] printk: console [ttyAMA0] enabled
-[    0.255390] printk: console [ttyAMA0] enabled
-[    0.256642] printk: legacy bootconsole [pl11] disabled
-[    0.256642] printk: legacy bootconsole [pl11] disabled
-[    0.300796] vgaarb: loaded
-[    0.304433] clocksource: Switched to clocksource arch_sys_counter
-[    0.400906] NET: Registered PF_INET protocol family
-[    0.401963] IP idents hash table entries: 16384 (order: 5, 131072 bytes, linear)
-[    0.404501] tcp_listen_portaddr_hash hash table entries: 512 (order: 1, 8192 bytes, linear)
-[    0.404579] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
-[    0.404648] TCP established hash table entries: 8192 (order: 4, 65536 bytes, linear)
-[    0.404791] TCP bind hash table entries: 8192 (order: 6, 262144 bytes, linear)
-[    0.404978] TCP: Hash tables configured (established 8192 bind 8192)
-[    0.406516] UDP hash table entries: 512 (order: 3, 32768 bytes, linear)
-[    0.406748] UDP-Lite hash table entries: 512 (order: 3, 32768 bytes, linear)
-[    0.407688] NET: Registered PF_UNIX/PF_LOCAL protocol family
-[    0.408346] PCI: CLS 0 bytes, default 64
-[    0.415298] Unpacking initramfs...
-[    0.432854] Freeing initrd memory: 284K
-[    0.437745] workingset: timestamp_bits=46 max_order=18 bucket_order=0
-[    0.441309] squashfs: version 4.0 (2009/01/31) Phillip Lougher
-[    0.451261] pci-host-generic 4010000000.pcie: host bridge /pcie@10000000 ranges:
-[    0.451958] pci-host-generic 4010000000.pcie:       IO 0x003eff0000..0x003effffff -> 0x0000000000
-[    0.452378] pci-host-generic 4010000000.pcie:      MEM 0x0010000000..0x003efeffff -> 0x0010000000
-[    0.452422] pci-host-generic 4010000000.pcie:      MEM 0x8000000000..0xffffffffff -> 0x8000000000
-[    0.452999] pci-host-generic 4010000000.pcie: Memory resource size exceeds max for 32 bits
-[    0.453500] pci-host-generic 4010000000.pcie: ECAM at [mem 0x4010000000-0x401fffffff] for [bus 00-ff]
-[    0.454674] pci-host-generic 4010000000.pcie: PCI host bridge to bus 0000:00
-[    0.456192] pci_bus 0000:00: root bus resource [bus 00-ff]
-[    0.456518] pci_bus 0000:00: root bus resource [io  0x0000-0xffff]
-[    0.456591] pci_bus 0000:00: root bus resource [mem 0x10000000-0x3efeffff]
-[    0.456599] pci_bus 0000:00: root bus resource [mem 0x8000000000-0xffffffffff]
-[    0.461787] pci 0000:00:00.0: [1b36:0008] type 00 class 0x060000 conventional PCI endpoint
-[    0.485996] pci_bus 0000:00: resource 4 [io  0x0000-0xffff]
-[    0.486072] pci_bus 0000:00: resource 5 [mem 0x10000000-0x3efeffff]
-[    0.486084] pci_bus 0000:00: resource 6 [mem 0x8000000000-0xffffffffff]
-[    0.513262] loop: module loaded
-[    0.513972] virtio_blk virtio1: 1/0/0 default/read/poll queues
-[    0.519474] virtio_blk virtio1: [vda] 262144 512-byte logical blocks (134 MB/128 MiB)
-[    0.554546]  vda: vda1
-[    0.558440] physmap-flash 0.flash: physmap platform flash device: [mem 0x00000000-0x03ffffff]
-[    0.560945] 0.flash: Found 2 x16 devices at 0x0 in 32-bit bank. Manufacturer ID 0x000000 Chip ID 0x000000
-[    0.561459] Intel/Sharp Extended Query Table at 0x0031
-[    0.562400] Using buffer write method
-[    0.562910] physmap-flash 0.flash: physmap platform flash device: [mem 0x04000000-0x07ffffff]
-[    0.563349] 0.flash: Found 2 x16 devices at 0x0 in 32-bit bank. Manufacturer ID 0x000000 Chip ID 0x000000
-[    0.563400] Intel/Sharp Extended Query Table at 0x0031
-[    0.563986] Using buffer write method
-[    0.564107] Concatenating MTD devices:
-[    0.564128] (0): "0.flash"
-[    0.564147] (1): "0.flash"
-[    0.564155] into device "0.flash"
-[    0.580857] rtc-pl031 9010000.pl031: registered as rtc0
-[    0.591055] rtc-pl031 9010000.pl031: setting system clock to 2026-12-11T18:52:04 UTC (1797015124)
-[    0.594289] device-mapper: ioctl: 4.50.0-ioctl (2025-04-28) initialised: dm-devel@lists.linux.dev
-[    0.597278] NET: Registered PF_INET6 protocol family
-[    0.605425] Segment Routing with IPv6
-[    0.605565] In-situ OAM (IOAM) with IPv6
-[    0.606034] NET: Registered PF_PACKET protocol family
-[    0.629751] clk: Disabling unused clocks
-[    0.665194] Freeing unused kernel memory: 1088K
-[    0.667330] Run /init as init process
+[    0.002177] sched_clock: 57 bits at 63MHz, resolution 16ns, wraps every 4398046511096ns
+[    0.042729] Console: colour dummy device 80x25
+[    0.046097] Calibrating delay loop (skipped), value calculated using timer frequency.. 125.00 BogoMIPS (lpj=250000)
+[    0.049862] pid_max: default: 32768 minimum: 301
+[    0.057018] Mount-cache hash table entries: 2048 (order: 2, 16384 bytes, linear)
+[    0.061855] Mountpoint-cache hash table entries: 2048 (order: 2, 16384 bytes, linear)
+[    0.135765] rcu: Hierarchical SRCU implementation.
+[    0.136318] rcu: 	Max phase no-delay instances is 1000.
+[    0.140290] Timer migration: 1 hierarchy levels; 8 children per group; 1 crossnode level
+[    0.151016] smp: Bringing up secondary CPUs ...
+[    0.156371] Detected PIPT I-cache on CPU1
+[    0.157509] CPU1: Booted secondary processor 0x0000000001 [0x411fd070]
+[    0.167802] smp: Brought up 1 node, 2 CPUs
+[    0.168575] SMP: Total of 2 processors activated.
+[    0.168780] CPU: All CPU(s) started at EL1
+[    0.169053] CPU features: detected: 32-bit EL0 Support
+[    0.169378] CPU features: detected: CRC32 instructions
+[    0.202189] alternatives: applying system-wide alternatives
+[    0.284881] Memory: 1012828K/1048576K available (6016K kernel code, 772K rwdata, 1272K rodata, 1088K init, 411K bss, 31360K reserved, 0K cma-reserved)
+[    0.311109] devtmpfs: initialized
+[    0.356980] posixtimers hash table entries: 1024 (order: 2, 16384 bytes, linear)
+[    0.357580] futex hash table entries: 512 (32768 bytes on 1 NUMA nodes, total 32 KiB, linear).
+[    0.377875] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.396407] DMA: preallocated 128 KiB GFP_KERNEL pool for atomic allocations
+[    0.397919] DMA: preallocated 128 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
+[    0.398927] DMA: preallocated 128 KiB GFP_KERNEL|GFP_DMA32 pool for atomic allocations
+[    0.412143] ASID allocator initialised with 65536 entries
+[    0.414432] Serial: AMBA PL011 UART driver
+[    0.474562] 9000000.pl011: ttyAMA0 at MMIO 0x9000000 (irq = 13, base_baud = 0) is a PL011 rev1
+[    0.479991] printk: console [ttyAMA0] enabled
+[    0.479991] printk: console [ttyAMA0] enabled
+[    0.492042] printk: legacy bootconsole [pl11] disabled
+[    0.492042] printk: legacy bootconsole [pl11] disabled
+[    0.543053] vgaarb: loaded
+[    0.550460] clocksource: Switched to clocksource arch_sys_counter
+[    0.580035] NET: Registered PF_INET protocol family
+[    0.586473] IP idents hash table entries: 16384 (order: 5, 131072 bytes, linear)
+[    0.589711] tcp_listen_portaddr_hash hash table entries: 512 (order: 1, 8192 bytes, linear)
+[    0.589788] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    0.590008] TCP established hash table entries: 8192 (order: 4, 65536 bytes, linear)
+[    0.590185] TCP bind hash table entries: 8192 (order: 6, 262144 bytes, linear)
+[    0.590388] TCP: Hash tables configured (established 8192 bind 8192)
+[    0.597295] UDP hash table entries: 512 (order: 3, 32768 bytes, linear)
+[    0.598463] UDP-Lite hash table entries: 512 (order: 3, 32768 bytes, linear)
+[    0.602674] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    0.608809] PCI: CLS 0 bytes, default 64
+[    0.619125] workingset: timestamp_bits=46 max_order=18 bucket_order=0
+[    0.620259] Unpacking initramfs...
+[    0.620522] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+[    0.650052] pci-host-generic 4010000000.pcie: host bridge /pcie@10000000 ranges:
+[    0.651039] pci-host-generic 4010000000.pcie:       IO 0x003eff0000..0x003effffff -> 0x0000000000
+[    0.651738] pci-host-generic 4010000000.pcie:      MEM 0x0010000000..0x003efeffff -> 0x0010000000
+[    0.651852] pci-host-generic 4010000000.pcie:      MEM 0x8000000000..0xffffffffff -> 0x8000000000
+[    0.652765] pci-host-generic 4010000000.pcie: Memory resource size exceeds max for 32 bits
+[    0.653460] pci-host-generic 4010000000.pcie: ECAM at [mem 0x4010000000-0x401fffffff] for [bus 00-ff]
+[    0.655271] pci-host-generic 4010000000.pcie: PCI host bridge to bus 0000:00
+[    0.655551] pci_bus 0000:00: root bus resource [bus 00-ff]
+[    0.655617] pci_bus 0000:00: root bus resource [io  0x0000-0xffff]
+[    0.655657] pci_bus 0000:00: root bus resource [mem 0x10000000-0x3efeffff]
+[    0.655666] pci_bus 0000:00: root bus resource [mem 0x8000000000-0xffffffffff]
+[    0.656873] pci 0000:00:00.0: [1b36:0008] type 00 class 0x060000 conventional PCI endpoint
+[    0.656902] Freeing initrd memory: 284K
+[    0.661448] pci_bus 0000:00: resource 4 [io  0x0000-0xffff]
+[    0.661498] pci_bus 0000:00: resource 5 [mem 0x10000000-0x3efeffff]
+[    0.661509] pci_bus 0000:00: resource 6 [mem 0x8000000000-0xffffffffff]
+[    0.730737] loop: module loaded
+[    0.731707] virtio_blk virtio1: 1/0/0 default/read/poll queues
+[    0.735595] virtio_blk virtio1: [vda] 262144 512-byte logical blocks (134 MB/128 MiB)
+[    0.801570]  vda: vda1
+[    0.809487] physmap-flash 0.flash: physmap platform flash device: [mem 0x00000000-0x03ffffff]
+[    0.820119] 0.flash: Found 2 x16 devices at 0x0 in 32-bit bank. Manufacturer ID 0x000000 Chip ID 0x000000
+[    0.821068] Intel/Sharp Extended Query Table at 0x0031
+[    0.824610] Using buffer write method
+[    0.826375] physmap-flash 0.flash: physmap platform flash device: [mem 0x04000000-0x07ffffff]
+[    0.829227] 0.flash: Found 2 x16 devices at 0x0 in 32-bit bank. Manufacturer ID 0x000000 Chip ID 0x000000
+[    0.829290] Intel/Sharp Extended Query Table at 0x0031
+[    0.832582] Using buffer write method
+[    0.833492] Concatenating MTD devices:
+[    0.833797] (0): "0.flash"
+[    0.834332] (1): "0.flash"
+[    0.835799] into device "0.flash"
+[    0.866056] rtc-pl031 9010000.pl031: registered as rtc0
+[    0.866668] rtc-pl031 9010000.pl031: setting system clock to 2026-12-12T06:53:05 UTC (1797058385)
+[    0.876697] device-mapper: ioctl: 4.50.0-ioctl (2025-04-28) initialised: dm-devel@lists.linux.dev
+[    0.889067] NET: Registered PF_INET6 protocol family
+[    0.923032] Segment Routing with IPv6
+[    0.923192] In-situ OAM (IOAM) with IPv6
+[    0.923690] NET: Registered PF_PACKET protocol family
+[    0.964759] clk: Disabling unused clocks
+[    1.021518] Freeing unused kernel memory: 1088K
+[    1.035376] Run /init as init process
 
 === STAGE1 USERSPACE OK: Linux 6.18.67-arm64-ota aarch64 ===
 --- /proc/cmdline
@@ -180,4 +181,4 @@ fs overlay   OK
 fs ext4      OK
 fs vfat      OK
 === STAGE1 POWEROFF ===
-[    0.740432] reboot: Power down
+[    1.160952] reboot: Power down

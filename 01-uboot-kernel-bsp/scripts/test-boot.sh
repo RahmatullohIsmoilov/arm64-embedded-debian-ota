@@ -9,7 +9,7 @@ log=${1:-boot-serial.log}
 
 # shellcheck disable=SC2086  # QEMU_ARGS is intentionally word-split
 timeout 600 qemu-system-aarch64 $QEMU_ARGS -display none -serial stdio -monitor none \
-    </dev/null | tr -d '\r' | tee "$log"
+    </dev/null | stdbuf -oL tr -d '\r' | tee "$log"   # stdbuf: show lines live, not in 4 KB bursts
 rc=${PIPESTATUS[0]}
 
 milestones=(
