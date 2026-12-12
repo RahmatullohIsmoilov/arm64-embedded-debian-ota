@@ -13,7 +13,7 @@ while IFS= read -r line; do
   esac
   if ! grep -qxF -- "$want" "$cfg"; then
     key=$(sed -E 's/^# //; s/[= ].*//' <<<"$want")
-    echo "MISSING: wanted '$want', got: $(grep -E "(^|# )$key[= ]" "$cfg" || echo '<absent>')" >&2
+    echo "MISSING: wanted '$want', got: $(grep -E "(^|# )${key}[= ]" "$cfg" || echo '<absent>')" >&2
     bad=1
   fi
 done <"$frag"

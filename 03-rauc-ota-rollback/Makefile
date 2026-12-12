@@ -119,7 +119,10 @@ ssh:
 test: $(UPDATES_DISK)
 	$(MAKE) reset-env
 	mkdir -p $(TOP)/logs
-	QEMU_ARGS="$(QEMU_ARGS) $(DISK_SNAPSHOT)" $(SCRIPTS)/test-ota.exp $(TOP)/logs/ota-serial.log
+	@# Strip systemd's cursor-position query (ESC[6n) so your terminal doesn't answer
+	@# it after QEMU exits (the stray ';1R;80R' input + bash syntax error).
+	QEMU_ARGS="$(QEMU_ARGS) $(DISK_SNAPSHOT)" $(SCRIPTS)/test-ota.exp $(TOP)/logs/ota-serial.log \
+	    | sed -u 's/\x1b\[6n//g'
 	$(SCRIPTS)/extract-proof.sh $(TOP)/logs/ota-serial.log > $(TOP)/logs/rollback-proof.log
 	@echo ">> rollback proof: logs/rollback-proof.log"
 

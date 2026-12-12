@@ -1,0 +1,44 @@
+#!/usr/bin/expect -f
+# Headless boot smoke test: power on QEMU with -nographic and require the
+# Linux login prompt within a deadline. Fails fast on the things that mean the
+# boot is broken, instead of waiting for the timeout.
+#
+# Usage: boot-smoke.exp <timeout-seconds> <logfile> <qemu args...>
+# Exit:  0 = login prompt reached, 1 = failure (reason printed), 2 = usage
+
+if {[llength $argv] < 3} {
+    send_user "usage: boot-smoke.exp <timeout-seconds> <logfile> <qemu args...>\n"
+    exit 2
+}
+set deadline [lindex $argv 0]
+set logfile  [lindex $argv 1]
+set qemu_args [lrange $argv 2 end]
+
+log_file -noappend $logfile
+set t0 [clock milliseconds]
+proc elapsed {} { global t0; return [format "%.1f" [expr {([clock milliseconds] - $t0) / 1000.0}]] }
+proc fail {msg} {
+    send_user "\nSMOKE FAIL after [elapsed] s: $msg\n"
+    exit 1
+}
+
+set timeout $deadline
+spawn qemu-system-aarch64 {*}$qemu_args -nographic
+
+expect {
+    "debian-ab login:" {
+        send_user "\nSMOKE PASS: login prompt after [elapsed] s (deadline $deadline s)\n"
+    }
+    -re {Kernel panic[^\r\n]*}              { fail "$expect_out(0,string)" }
+    "boot.scr failed, dropping to shell"    { fail "U-Boot could not load boot.scr" }
+    -re {no bootable kernel|no slot has attempts left} { fail "U-Boot found no bootable slot" }
+    -re {Timed out waiting for device[^\r\n]*} { fail "systemd: $expect_out(0,string)" }
+    "Emergency Mode"                        { fail "systemd dropped to emergency mode" }
+    timeout { fail "no login prompt within $deadline s" }
+    eof     { fail "QEMU exited before the login prompt" }
+}
+
+# Stop QEMU: -nographic multiplexes the monitor on stdio, Ctrl-A x quits.
+send "\001x"
+expect eof
+exit 0

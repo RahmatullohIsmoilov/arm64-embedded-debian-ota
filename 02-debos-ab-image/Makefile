@@ -69,8 +69,8 @@ deps:
 	sudo apt-get update
 	sudo apt-get install -y debos qemu-user-static binfmt-support debian-archive-keyring \
 	  parted u-boot-tools e2fsprogs dosfstools expect openssh-client
-	# qemu-user-static installs the ARM64 binfmt rule but it is not always
-	# active until systemd-binfmt reloads (seen as debootstrap "exit status 126").
+	@# qemu-user-static installs the ARM64 binfmt rule but it is not always
+	@# active until systemd-binfmt reloads (seen as debootstrap "exit status 126").
 	sudo systemctl restart systemd-binfmt
 	$(MAKE) check-binfmt
 
@@ -116,7 +116,9 @@ $(STAGING)/uboot/boot.scr: $(TOP)/boot.cmd
 
 # ------------------------------------------------------------ image
 image: $(IMAGE)
-$(IMAGE): $(RECIPE) $(OVERLAYS) $(STAGED) $(IMAGE_EXTRA_DEPS) | check-binfmt
+$(IMAGE): $(RECIPE) $(OVERLAYS) $(STAGED) $(IMAGE_EXTRA_DEPS)
+	@# only when actually building: running tests on an existing image needs no binfmt
+	$(MAKE) --no-print-directory check-binfmt
 	rm -f $@
 	mkdir -p $(BUILD)
 	$(DEBOS) --artifactdir=$(BUILD) --scratchsize=6G \
@@ -140,7 +142,10 @@ ssh:
 
 test: $(IMAGE) $(FLASH1) $(UBOOT_FLASH0)
 	mkdir -p logs
-	QEMU_ARGS="$(QEMU_ARGS) $(DISK_SNAPSHOT)" $(SCRIPTS)/test-image.exp logs/test-image.log
+	@# Strip systemd's cursor-position query (ESC[6n) so your terminal doesn't answer
+	@# it after QEMU exits (the stray ';1R;80R' input + bash syntax error).
+	QEMU_ARGS="$(QEMU_ARGS) $(DISK_SNAPSHOT)" $(SCRIPTS)/test-image.exp logs/test-image.log \
+	    | sed -u 's/\x1b\[6n//g'
 
 clean:
 	sudo rm -rf $(BUILD) $(TOP)/.debos-*

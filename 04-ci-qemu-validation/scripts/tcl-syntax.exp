@@ -1,0 +1,9 @@
+#!/usr/bin/expect -f
+# Fail if any given Tcl/expect script is syntactically incomplete
+# (unbalanced braces/brackets/quotes): catches broken edits before a 30-min CI run.
+set bad 0
+foreach f $argv {
+    set fh [open $f]; set src [read $fh]; close $fh
+    if {![info complete $src]} { puts "incomplete Tcl syntax: $f"; set bad 1 }
+}
+exit $bad
